@@ -30,6 +30,26 @@ This builds the self-contained `.NET` backend + native GTK3/WebKitGTK shell and 
 ./dist/ChestTracker-x86_64.AppImage
 ```
 
+## Quick Start on Windows
+
+### 1. Install .NET 10 SDK
+Download and install the [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0) (or via winget: `winget install Microsoft.DotNet.SDK.10`).
+
+### 2. Clone the repository
+```powershell
+git clone https://github.com/Stilsky/ChestTrackerLinux.git
+cd ChestTrackerLinux
+```
+
+### 3. Build `ChestTracker.exe`
+```powershell
+.\packaging\build-windows.ps1
+```
+This publishes a self-contained `win-x64` executable to `dist\win-x64\ChestTracker.exe` (keep the `wwwroot` folder next to the `.exe`).
+
+### 4. Run it
+Double-click `dist\win-x64\ChestTracker.exe` (or run `.\dist\win-x64\ChestTracker.exe` in PowerShell). It automatically reads replays from `%LOCALAPPDATA%\FortniteGame\Saved\Demos`.
+
 ## Replay Folder Configuration
 
 By default, ChestTracker automatically checks common Linux Wine/Proton prefix paths, including:
