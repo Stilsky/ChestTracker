@@ -21,7 +21,8 @@ public static class StatsMapper
         ResolvedReplayDir replayDir,
         bool watcherActive,
         string dataDir,
-        DateTime sessionStartUtc)
+        DateTime sessionStartUtc,
+        object? roomState = null)
     {
         var view = Profiles.View(rawData, config);
         var currentProfile = Profiles.Current(rawData, config);
@@ -248,6 +249,7 @@ public static class StatsMapper
             }).ToList(),
             overlay = config.Overlay,
             overlayValues,
+            room = roomState,
             status = new
             {
                 replayDir = replayDir.Path,

@@ -160,6 +160,12 @@ public sealed class OverlaySettings
     }
 }
 
+public sealed class RoomBaseline
+{
+    public int BaselineChests { get; set; }
+    public DateTime FirstJoinedUtc { get; set; } = DateTime.UtcNow;
+}
+
 public sealed class Config
 {
     public string? Language { get; set; } = "en";
@@ -170,6 +176,8 @@ public sealed class Config
     public bool LiveUpdate { get; set; } = true;
     public int LiveIntervalSeconds { get; set; } = 30;
     public bool ShowSquadTotal { get; set; } = true;
+    public string FriendUsername { get; set; } = "";
+    public string FriendRoomUrl { get; set; } = "";
     public OverlaySettings Overlay { get; set; } = new();
 
     public void ApplyTimeSettings()
@@ -191,6 +199,9 @@ public sealed class TrackerData
     public Dictionary<string, int> ManualChests { get; set; } = new();
     public Dictionary<string, List<ManualEntry>> ManualHistory { get; set; } = new();
     public Dictionary<string, List<string>> Obtained { get; set; } = new();
+
+    /// <summary>First-seen chest count baseline per normalized WebSocket room link.</summary>
+    public Dictionary<string, RoomBaseline> RoomBaselines { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 
     [JsonIgnore] public List<string> ObtainedIds { get; set; } = new();
     [JsonIgnore] public int ManualAdjust { get; set; }

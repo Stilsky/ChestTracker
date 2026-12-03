@@ -282,6 +282,26 @@ button:active{transform:scale(.97)}
     </div>
   </section>
 
+  <!-- 7. Friends Room -->
+  <section id="friendsRoom" class="card">
+    <div class="card-head">
+      <div class="flex items-center gap-2">
+        <h2 class="card-title">Friends</h2>
+        <span id="roomStatusBadge" class="hidden text-[10px] font-bold px-2 py-0.5 rounded-md bg-emerald-400/15 text-emerald-300">Connected</span>
+      </div>
+      <span id="roomTotalBadge" class="text-xs font-bold text-zinc-400 tabular-nums"></span>
+    </div>
+    <div class="px-4 pb-4 space-y-3">
+      <div class="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+        <input type="text" id="friendNameInput" aria-label="Username" placeholder="Username" maxlength="32" class="sm:w-44 px-3 py-2 rounded-xl bg-zinc-950 text-sm text-white placeholder-zinc-500 focus:outline-none focus:ring-1 focus:ring-amber-400/60">
+        <input type="text" id="friendLinkInput" aria-label="Room link" spellcheck="false" autocomplete="off" placeholder="wss://..." class="flex-1 px-3 py-2 rounded-xl bg-zinc-950 text-sm text-white placeholder-zinc-500 focus:outline-none focus:ring-1 focus:ring-amber-400/60">
+        <button type="button" id="friendJoinBtn" onclick="handleRoomButton(event)" title="Click to join (Shift+Click to include total chests)" class="px-4 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 text-zinc-950 font-bold text-xs shrink-0 cursor-pointer">Join</button>
+      </div>
+      <div id="roomErrorText" class="hidden text-xs text-rose-400"></div>
+      <div id="roomPeersList" class="hidden divide-y divide-zinc-800 rounded-xl bg-zinc-950 overflow-hidden"></div>
+    </div>
+  </section>
+
 </main>
 
 <script>
@@ -769,6 +789,110 @@ function showToast(msg) {
   setTimeout(() => { el.classList.add('opacity-0', 'translate-y-2'); setTimeout(() => el.remove(), 300); }, 2400);
 }
 
+/* ---------- Friends Room ---------- */
+function renderFriendsRoom(room) {
+  if (!room) return;
+  const nameInp = $('friendNameInput');
+  const linkInp = $('friendLinkInput');
+  const btn = $('friendJoinBtn');
+  const badge = $('roomStatusBadge');
+  const totalBadge = $('roomTotalBadge');
+  const errEl = $('roomErrorText');
+  const list = $('roomPeersList');
+
+  if (nameInp && document.activeElement !== nameInp && room.username && !nameInp.value) {
+    nameInp.value = room.username;
+  }
+  if (linkInp && document.activeElement !== linkInp && room.url && !linkInp.value) {
+    linkInp.value = room.url;
+  }
+
+  const active = !!(room.connected || room.connecting);
+  if (nameInp) nameInp.disabled = active;
+  if (linkInp) linkInp.disabled = active;
+
+  if (btn) {
+    btn.textContent = active ? 'Leave' : 'Join';
+    btn.className = active
+      ? 'px-4 py-2 rounded-xl bg-zinc-800 hover:bg-zinc-700 text-zinc-100 font-bold text-xs shrink-0 cursor-pointer'
+      : 'px-4 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 text-zinc-950 font-bold text-xs shrink-0 cursor-pointer';
+  }
+
+  if (badge) {
+    if (room.connected) {
+      badge.className = 'text-[10px] font-bold px-2 py-0.5 rounded-md bg-emerald-400/15 text-emerald-300';
+      badge.textContent = room.includeTotal ? 'Connected · Full' : 'Connected';
+    } else if (room.connecting) {
+      badge.className = 'text-[10px] font-bold px-2 py-0.5 rounded-md bg-amber-400/15 text-amber-300';
+      badge.textContent = 'Connecting…';
+    } else {
+      badge.className = 'hidden';
+    }
+  }
+
+  if (errEl) {
+    if (room.error) {
+      errEl.textContent = room.error;
+      errEl.classList.remove('hidden');
+    } else {
+      errEl.classList.add('hidden');
+    }
+  }
+
+  const peers = room.peers || [];
+  if (totalBadge) {
+    totalBadge.textContent = active ? `Total: ${(room.roomTotal ?? 0).toLocaleString()}` : '';
+  }
+
+  if (list) {
+    if (active && peers.length) {
+      list.classList.remove('hidden');
+      list.innerHTML = peers.map(p => `
+        <div class="flex items-center justify-between px-3.5 py-2.5 text-sm">
+          <div class="flex items-center gap-2 min-w-0">
+            <span class="w-2 h-2 rounded-full ${p.isSelf ? 'bg-amber-400' : 'bg-emerald-400'} shrink-0"></span>
+            <span class="font-semibold truncate ${p.isSelf ? 'text-amber-300' : 'text-zinc-200'}">${esc(p.username)}${p.isSelf ? ' (you)' : ''}</span>
+          </div>
+          <span class="font-bold text-white tabular-nums shrink-0">${(p.chests ?? 0).toLocaleString()}</span>
+        </div>`).join('');
+    } else {
+      list.classList.add('hidden');
+      list.innerHTML = '';
+    }
+  }
+}
+
+async function handleRoomButton(e) {
+  const room = appState?.room;
+  const active = !!(room?.connected || room?.connecting);
+  if (active) {
+    try {
+      const res = await fetch('/api/room/leave', { method: 'POST' });
+      if (res.ok) applyState(await res.json());
+      showToast('Left room');
+    } catch (err) {}
+    return;
+  }
+
+  const url = ($('friendLinkInput')?.value || '').trim();
+  const username = ($('friendNameInput')?.value || '').trim();
+  const includeTotal = !!(e && e.shiftKey);
+  if (!url) { showToast('Enter a room link'); return; }
+  try {
+    const res = await fetch('/api/room/join', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ url, username, includeTotal })
+    });
+    if (res.ok) {
+      applyState(await res.json());
+      showToast(includeTotal ? 'Joined room (full total)' : 'Joined room');
+    }
+  } catch (err) {
+    showToast('Failed to join room');
+  }
+}
+
 /* ---------- Render full live state ---------- */
 function applyState(state, syncOverlayInputs = false) {
   appState = state;
@@ -856,6 +980,7 @@ function applyState(state, syncOverlayInputs = false) {
   renderTreasureHours();
   renderLiveOdds();
   renderManualEntries();
+  renderFriendsRoom(state.room);
   if (syncOverlayInputs) {
     syncOverlayControlsFromState(state.overlay);
   }

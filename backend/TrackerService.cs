@@ -14,6 +14,7 @@ public sealed class TrackerService : IDisposable
     private readonly TrackerData _data;
     private readonly ReplayTracker _tracker;
     private readonly SseHub _sse;
+    private readonly FriendsRoomService _room;
     private readonly string? _cliReplayDir;
     private readonly DateTime _sessionStartUtc = DateTime.UtcNow;
     private readonly SemaphoreSlim _wake = new(0, 1);
@@ -54,6 +55,53 @@ public sealed class TrackerService : IDisposable
         };
         _tracker.UpgradeIfNeeded();
         TreasureCatalog.LoadCached(_store.Folder);
+
+        _room = new FriendsRoomService(
+            getCurrentTotal: GetCurrentTotalChests,
+            getOrCreateBaseline: GetOrCreateRoomBaseline,
+            saveRoomPrefs: SaveRoomPrefs,
+            onChanged: BroadcastState,
+            initialUrl: _config.FriendRoomUrl ?? "",
+            initialUsername: _config.FriendUsername ?? "");
+    }
+
+    public FriendsRoomService Room => _room;
+
+    private int GetCurrentTotalChests()
+    {
+        lock (_sync)
+        {
+            return Profiles.View(_data, _config).TotalChests;
+        }
+    }
+
+    private int GetOrCreateRoomBaseline(string normalizedUrl, int currentTotal)
+    {
+        lock (_sync)
+        {
+            _data.RoomBaselines ??= new Dictionary<string, RoomBaseline>(StringComparer.OrdinalIgnoreCase);
+            if (_data.RoomBaselines.TryGetValue(normalizedUrl, out var existing))
+            {
+                return existing.BaselineChests;
+            }
+            _data.RoomBaselines[normalizedUrl] = new RoomBaseline
+            {
+                BaselineChests = currentTotal,
+                FirstJoinedUtc = DateTime.UtcNow,
+            };
+            _store.SaveData(_data);
+            return currentTotal;
+        }
+    }
+
+    private void SaveRoomPrefs(string url, string username)
+    {
+        lock (_sync)
+        {
+            _config.FriendRoomUrl = url;
+            _config.FriendUsername = username;
+            _store.SaveConfig(_config);
+        }
     }
 
     public ResolvedReplayDir ReplayDir => _replayDir;
@@ -91,7 +139,8 @@ public sealed class TrackerService : IDisposable
                 _replayDir,
                 _watcher != null,
                 _store.Folder,
-                _sessionStartUtc);
+                _sessionStartUtc,
+                _room.GetSnapshot());
             return JsonSerializer.Serialize(payload, StatsMapper.JsonOptions);
         }
     }
@@ -114,6 +163,7 @@ public sealed class TrackerService : IDisposable
             Profiles.AddManual(_data, _config, amount);
             _store.SaveData(_data);
         }
+        _room.NotifyLocalTotalChanged();
         BroadcastState();
     }
 
@@ -125,7 +175,11 @@ public sealed class TrackerService : IDisposable
             removed = Profiles.RemoveManual(_data, _config, id);
             if (removed) _store.SaveData(_data);
         }
-        if (removed) BroadcastState();
+        if (removed)
+        {
+            _room.NotifyLocalTotalChanged();
+            BroadcastState();
+        }
         return removed;
     }
 
@@ -271,6 +325,7 @@ public sealed class TrackerService : IDisposable
                 if (_tracker.UpdateLive()) changed = true;
                 if (changed)
                 {
+                    _room.NotifyLocalTotalChanged();
                     BroadcastState();
                 }
 
@@ -316,6 +371,7 @@ public sealed class TrackerService : IDisposable
     public void Dispose()
     {
         _cts.Cancel();
+        _room.Dispose();
         DisposeWatcher();
         try { _loopTask?.Wait(TimeSpan.FromSeconds(2)); } catch { }
         _wake.Dispose();

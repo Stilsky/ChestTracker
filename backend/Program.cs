@@ -217,6 +217,18 @@ app.MapPost("/api/rescan", () =>
     return Results.Json(new { ok = true }, StatsMapper.JsonOptions);
 });
 
+app.MapPost("/api/room/join", async (RoomJoinRequest req) =>
+{
+    await trackerService.Room.JoinAsync(req.Url, req.Username, req.IncludeTotal);
+    return Results.Text(trackerService.GetStateJson(), "application/json; charset=utf-8");
+});
+
+app.MapPost("/api/room/leave", async () =>
+{
+    await trackerService.Room.LeaveAsync();
+    return Results.Text(trackerService.GetStateJson(), "application/json; charset=utf-8");
+});
+
 trackerService.Start();
 Console.WriteLine($"ChestTracker backend listening on http://127.0.0.1:{port}");
 Console.WriteLine($"Replay directory ({trackerService.ReplayDir.Source}): {trackerService.ReplayDir.Path}");
