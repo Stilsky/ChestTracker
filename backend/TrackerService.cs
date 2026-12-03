@@ -58,7 +58,9 @@ public sealed class TrackerService : IDisposable
 
         _room = new FriendsRoomService(
             getCurrentTotal: GetCurrentTotalChests,
-            getOrCreateBaseline: GetOrCreateRoomBaseline,
+            getLastMatchChests: GetLastMatchChests,
+            getOrCreateRoom: GetOrCreateRoomRecord,
+            saveRoomRoster: SaveRoomRoster,
             saveRoomPrefs: SaveRoomPrefs,
             onChanged: BroadcastState,
             initialUrl: _config.FriendRoomUrl ?? "",
@@ -75,22 +77,51 @@ public sealed class TrackerService : IDisposable
         }
     }
 
-    private int GetOrCreateRoomBaseline(string normalizedUrl, int currentTotal)
+    private int GetLastMatchChests()
+    {
+        lock (_sync)
+        {
+            if (_tracker.IsLive && _tracker.LiveMatch != null && _tracker.LiveMatch.ChestsOpened > 0)
+            {
+                return _tracker.LiveMatch.ChestsOpened;
+            }
+            var last = Profiles.View(_data, _config).Matches
+                .OrderByDescending(m => m.MatchStartUtc ?? m.AnalyzedAtUtc)
+                .FirstOrDefault();
+            return last?.ChestsOpened ?? 0;
+        }
+    }
+
+    private RoomBaseline GetOrCreateRoomRecord(string normalizedUrl, int currentTotal)
     {
         lock (_sync)
         {
             _data.RoomBaselines ??= new Dictionary<string, RoomBaseline>(StringComparer.OrdinalIgnoreCase);
             if (_data.RoomBaselines.TryGetValue(normalizedUrl, out var existing))
             {
-                return existing.BaselineChests;
+                existing.Roster ??= new Dictionary<string, RoomPeerRecord>(StringComparer.OrdinalIgnoreCase);
+                return existing;
             }
-            _data.RoomBaselines[normalizedUrl] = new RoomBaseline
+            var created = new RoomBaseline
             {
                 BaselineChests = currentTotal,
                 FirstJoinedUtc = DateTime.UtcNow,
+                Roster = new Dictionary<string, RoomPeerRecord>(StringComparer.OrdinalIgnoreCase),
             };
+            _data.RoomBaselines[normalizedUrl] = created;
             _store.SaveData(_data);
-            return currentTotal;
+            return created;
+        }
+    }
+
+    private void SaveRoomRoster(string normalizedUrl, IEnumerable<RoomPeerRecord> records)
+    {
+        lock (_sync)
+        {
+            _data.RoomBaselines ??= new Dictionary<string, RoomBaseline>(StringComparer.OrdinalIgnoreCase);
+            if (!_data.RoomBaselines.TryGetValue(normalizedUrl, out var room)) return;
+            room.Roster = records.ToDictionary(r => r.Username, r => r, StringComparer.OrdinalIgnoreCase);
+            _store.SaveData(_data);
         }
     }
 

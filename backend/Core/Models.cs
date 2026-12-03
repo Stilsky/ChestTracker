@@ -160,10 +160,19 @@ public sealed class OverlaySettings
     }
 }
 
+public sealed class RoomPeerRecord
+{
+    public string Username { get; set; } = "";
+    public int Total { get; set; }
+    public int Last { get; set; }
+    public DateTime UpdatedUtc { get; set; } = DateTime.UtcNow;
+}
+
 public sealed class RoomBaseline
 {
     public int BaselineChests { get; set; }
     public DateTime FirstJoinedUtc { get; set; } = DateTime.UtcNow;
+    public Dictionary<string, RoomPeerRecord> Roster { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 }
 
 public sealed class Config

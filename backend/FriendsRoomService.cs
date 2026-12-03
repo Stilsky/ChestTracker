@@ -9,33 +9,32 @@ public sealed record RoomJoinRequest(string Url, string Username, bool IncludeTo
 
 public sealed class RoomPeer
 {
-    public string Id { get; set; } = "";
     public string Username { get; set; } = "";
-    public int Chests { get; set; }
+    public int Total { get; set; }
+    public int Last { get; set; }
+    public bool Online { get; set; }
     public bool IsSelf { get; set; }
-    public DateTime LastSeenUtc { get; set; } = DateTime.UtcNow;
+    public DateTime UpdatedUtc { get; set; } = DateTime.UtcNow;
 }
 
 /// <summary>
-/// WebSocket client for friend chest-counter rooms.
-/// - Connects to a user-provided wss:// or ws:// room URL.
-/// - Pings the server every 80 seconds to keep Cloudflare Workers WebSockets alive.
-/// - Tracks per-link first-seen chest baseline (persisted in data.json) so normal Join sends
-///   (currentTotal - firstSeenBaseline), while Shift+Join sends the full total.
+/// WebSocket client for Friends rooms using compact Code + Data packets:
+/// - HB-00: 80s keepalive heartbeat (prevents Cloudflare Workers idle disconnect)
+/// - CU-01: Chest update { Code: "CU-01", Data: { User, Total, Last } }
+/// - FS-00: Request full room sync on join
+/// - FS-01: Full room sync { Code: "FS-01", Data: { Users: { Name: { Total, Last, Online } } } }
+/// - LV-00: Leave notification { Code: "LV-00", Data: { User } } (marks user Offline while keeping their count)
 /// </summary>
 public sealed class FriendsRoomService : IDisposable
 {
     private static readonly TimeSpan PingInterval = TimeSpan.FromSeconds(80);
-    private static readonly JsonSerializerOptions JsonOpts = new()
-    {
-        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
-    };
 
     private readonly object _lock = new();
-    private readonly string _clientId = Guid.NewGuid().ToString("N")[..12];
-    private readonly ConcurrentDictionary<string, RoomPeer> _peers = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, RoomPeer> _roster = new(StringComparer.OrdinalIgnoreCase);
     private readonly Func<int> _getCurrentTotal;
-    private readonly Func<string, int, int> _getOrCreateBaseline;
+    private readonly Func<int> _getLastMatchChests;
+    private readonly Func<string, int, RoomBaseline> _getOrCreateRoom;
+    private readonly Action<string, IEnumerable<RoomPeerRecord>> _saveRoomRoster;
     private readonly Action<string, string> _saveRoomPrefs;
     private readonly Action _onChanged;
 
@@ -44,6 +43,7 @@ public sealed class FriendsRoomService : IDisposable
     private readonly SemaphoreSlim _sendLock = new(1, 1);
 
     private string _url = "";
+    private string _normalizedUrl = "";
     private string _username = "";
     private bool _includeTotal;
     private int _baselineChests;
@@ -53,14 +53,18 @@ public sealed class FriendsRoomService : IDisposable
 
     public FriendsRoomService(
         Func<int> getCurrentTotal,
-        Func<string, int, int> getOrCreateBaseline,
+        Func<int> getLastMatchChests,
+        Func<string, int, RoomBaseline> getOrCreateRoom,
+        Action<string, IEnumerable<RoomPeerRecord>> saveRoomRoster,
         Action<string, string> saveRoomPrefs,
         Action onChanged,
         string initialUrl = "",
         string initialUsername = "")
     {
         _getCurrentTotal = getCurrentTotal;
-        _getOrCreateBaseline = getOrCreateBaseline;
+        _getLastMatchChests = getLastMatchChests;
+        _getOrCreateRoom = getOrCreateRoom;
+        _saveRoomRoster = saveRoomRoster;
         _saveRoomPrefs = saveRoomPrefs;
         _onChanged = onChanged;
         _url = initialUrl;
@@ -88,27 +92,35 @@ public sealed class FriendsRoomService : IDisposable
         {
             var currentTotal = _getCurrentTotal();
             var mySent = ComputeSentChestsLocked(currentTotal);
+            var myLast = Math.Max(0, _getLastMatchChests());
+            var myName = string.IsNullOrWhiteSpace(_username) ? "You" : _username;
 
             var list = new List<RoomPeer>();
             if (_connected || _connecting)
             {
                 list.Add(new RoomPeer
                 {
-                    Id = _clientId,
-                    Username = string.IsNullOrWhiteSpace(_username) ? "You" : _username,
-                    Chests = mySent,
+                    Username = myName,
+                    Total = mySent,
+                    Last = myLast,
+                    Online = _connected,
                     IsSelf = true,
-                    LastSeenUtc = DateTime.UtcNow,
+                    UpdatedUtc = DateTime.UtcNow,
                 });
             }
 
-            foreach (var p in _peers.Values.OrderByDescending(p => p.Chests).ThenBy(p => p.Username, StringComparer.OrdinalIgnoreCase))
+            foreach (var p in _roster.Values)
             {
-                if (p.Id == _clientId) continue;
+                if (p.Username.Equals(myName, StringComparison.OrdinalIgnoreCase)) continue;
                 list.Add(p);
             }
 
-            list = list.OrderByDescending(p => p.Chests).ThenBy(p => p.Username, StringComparer.OrdinalIgnoreCase).ToList();
+            list = list
+                .OrderByDescending(p => p.Total)
+                .ThenBy(p => p.Username, StringComparer.OrdinalIgnoreCase)
+                .ToList();
+
+            var onlineCount = list.Count(p => p.Online);
 
             return new
             {
@@ -119,13 +131,16 @@ public sealed class FriendsRoomService : IDisposable
                 includeTotal = _includeTotal,
                 baselineChests = _baselineChests,
                 myChests = mySent,
-                roomTotal = list.Sum(p => p.Chests),
+                myLast,
+                onlineCount,
+                roomTotal = list.Sum(p => p.Total),
                 error = _error,
                 peers = list.Select(p => new
                 {
-                    id = p.Id,
                     username = p.Username,
-                    chests = p.Chests,
+                    chests = p.Total,
+                    last = p.Last,
+                    online = p.Online,
                     isSelf = p.IsSelf,
                 }).ToList(),
             };
@@ -136,6 +151,7 @@ public sealed class FriendsRoomService : IDisposable
     {
         var url = (rawUrl ?? "").Trim();
         var username = (rawUsername ?? "").Trim();
+        if (username.Length > 20) username = username[..20];
 
         if (string.IsNullOrWhiteSpace(url) ||
             (!url.StartsWith("wss://", StringComparison.OrdinalIgnoreCase) &&
@@ -144,7 +160,7 @@ public sealed class FriendsRoomService : IDisposable
         {
             lock (_lock)
             {
-                _error = "Enter a valid ws:// or wss:// room link";
+                _error = "Enter a valid ws:// or wss:// server link";
             }
             _onChanged();
             return;
@@ -159,21 +175,41 @@ public sealed class FriendsRoomService : IDisposable
 
         var normUrl = NormalizeRoomUrl(url);
         var currentTotal = _getCurrentTotal();
-        // Always record the first-seen baseline for this link (if never seen before)
-        var baseline = _getOrCreateBaseline(normUrl, currentTotal);
+        var roomRecord = _getOrCreateRoom(normUrl, currentTotal);
         _saveRoomPrefs(url, username);
 
         CancellationTokenSource cts;
         lock (_lock)
         {
             _url = url;
+            _normalizedUrl = normUrl;
             _username = username;
             _includeTotal = includeTotal;
-            _baselineChests = baseline;
+            _baselineChests = roomRecord.BaselineChests;
             _connected = false;
             _connecting = true;
             _error = null;
-            _peers.Clear();
+            _roster.Clear();
+
+            // Load previously seen friends for this room as Offline until they reply/sync
+            if (roomRecord.Roster != null)
+            {
+                foreach (var kv in roomRecord.Roster)
+                {
+                    var name = string.IsNullOrWhiteSpace(kv.Value.Username) ? kv.Key : kv.Value.Username;
+                    if (name.Equals(username, StringComparison.OrdinalIgnoreCase)) continue;
+                    _roster[name] = new RoomPeer
+                    {
+                        Username = name,
+                        Total = Math.Max(0, kv.Value.Total),
+                        Last = Math.Max(0, kv.Value.Last),
+                        Online = false,
+                        IsSelf = false,
+                        UpdatedUtc = kv.Value.UpdatedUtc,
+                    };
+                }
+            }
+
             cts = new CancellationTokenSource();
             _sessionCts = cts;
         }
@@ -197,19 +233,18 @@ public sealed class FriendsRoomService : IDisposable
             _connected = false;
             _connecting = false;
             if (clearError) _error = null;
-            _peers.Clear();
+            foreach (var p in _roster.Values) p.Online = false;
         }
 
-        if (oldWs != null && oldWs.State == WebSocketState.Open)
+        if (oldWs != null && oldWs.State == WebSocketState.Open && !string.IsNullOrWhiteSpace(oldUsername))
         {
             try
             {
                 var leaveJson = JsonSerializer.Serialize(new
                 {
-                    type = "leave",
-                    id = _clientId,
-                    username = oldUsername,
-                }, JsonOpts);
+                    Code = "LV-00",
+                    Data = new { User = oldUsername },
+                });
                 using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(1));
                 await SendTextDirectAsync(oldWs, leaveJson, timeout.Token);
                 await oldWs.CloseAsync(WebSocketCloseStatus.NormalClosure, "Left room", timeout.Token);
@@ -222,6 +257,22 @@ public sealed class FriendsRoomService : IDisposable
         try { oldCts?.Dispose(); } catch { }
 
         _onChanged();
+    }
+
+    public bool RemoveOfflinePeer(string username)
+    {
+        if (string.IsNullOrWhiteSpace(username)) return false;
+        var removed = false;
+        lock (_lock)
+        {
+            if (_roster.TryGetValue(username.Trim(), out var peer) && !peer.Online)
+            {
+                removed = _roster.TryRemove(peer.Username, out _);
+                if (removed) PersistRosterLocked();
+            }
+        }
+        if (removed) _onChanged();
+        return removed;
     }
 
     public void NotifyLocalTotalChanged()
@@ -241,6 +292,19 @@ public sealed class FriendsRoomService : IDisposable
         return Math.Max(0, currentTotal - _baselineChests);
     }
 
+    private void PersistRosterLocked()
+    {
+        if (string.IsNullOrWhiteSpace(_normalizedUrl)) return;
+        var records = _roster.Values.Select(p => new RoomPeerRecord
+        {
+            Username = p.Username,
+            Total = p.Total,
+            Last = p.Last,
+            UpdatedUtc = p.UpdatedUtc,
+        }).ToList();
+        _saveRoomRoster(_normalizedUrl, records);
+    }
+
     private async Task ConnectionLoopAsync(string url, CancellationToken ct)
     {
         var backoffMs = 2000;
@@ -250,7 +314,7 @@ public sealed class FriendsRoomService : IDisposable
             try
             {
                 ws = new ClientWebSocket();
-                ws.Options.KeepAliveInterval = TimeSpan.Zero; // We send explicit 80s JSON pings for Cloudflare
+                ws.Options.KeepAliveInterval = TimeSpan.Zero;
 
                 using (var connectCts = CancellationTokenSource.CreateLinkedTokenSource(ct))
                 {
@@ -269,7 +333,9 @@ public sealed class FriendsRoomService : IDisposable
                 backoffMs = 2000;
                 _onChanged();
 
-                await SendJoinAsync(ws, ct);
+                // Announce our current count & request full sync from peers
+                await SendMyUpdateAsync();
+                await SendTextDirectAsync(ws, JsonSerializer.Serialize(new { Code = "FS-00", Data = (object?)null }), ct);
 
                 using var pingCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
                 var pingTask = Task.Run(() => PingLoopAsync(ws, pingCts.Token), pingCts.Token);
@@ -325,33 +391,9 @@ public sealed class FriendsRoomService : IDisposable
         while (await timer.WaitForNextTickAsync(ct))
         {
             if (ws.State != WebSocketState.Open) break;
-            var pingJson = JsonSerializer.Serialize(new
-            {
-                type = "ping",
-                id = _clientId,
-            }, JsonOpts);
+            var pingJson = JsonSerializer.Serialize(new { Code = "HB-00", Data = (object?)null });
             await SendTextDirectAsync(ws, pingJson, ct);
         }
-    }
-
-    private async Task SendJoinAsync(ClientWebSocket ws, CancellationToken ct)
-    {
-        string json;
-        lock (_lock)
-        {
-            var total = _getCurrentTotal();
-            var chests = ComputeSentChestsLocked(total);
-            json = JsonSerializer.Serialize(new
-            {
-                type = "join",
-                id = _clientId,
-                username = _username,
-                chests,
-                total,
-                includeTotal = _includeTotal,
-            }, JsonOpts);
-        }
-        await SendTextDirectAsync(ws, json, ct);
     }
 
     private async Task SendMyUpdateAsync()
@@ -362,17 +404,62 @@ public sealed class FriendsRoomService : IDisposable
         {
             ws = _ws;
             if (ws == null || ws.State != WebSocketState.Open) return;
-            var total = _getCurrentTotal();
-            var chests = ComputeSentChestsLocked(total);
+            var total = ComputeSentChestsLocked(_getCurrentTotal());
+            var last = Math.Max(0, _getLastMatchChests());
             json = JsonSerializer.Serialize(new
             {
-                type = "update",
-                id = _clientId,
-                username = _username,
-                chests,
-                total,
-                includeTotal = _includeTotal,
-            }, JsonOpts);
+                Code = "CU-01",
+                Data = new
+                {
+                    User = _username,
+                    Total = total,
+                    Last = last,
+                },
+            });
+        }
+        try
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            await SendTextDirectAsync(ws, json, timeout.Token);
+        }
+        catch { }
+    }
+
+    private async Task SendFullSyncAsync()
+    {
+        ClientWebSocket? ws;
+        string json;
+        lock (_lock)
+        {
+            ws = _ws;
+            if (ws == null || ws.State != WebSocketState.Open) return;
+            var users = new Dictionary<string, object>(StringComparer.OrdinalIgnoreCase);
+            if (!string.IsNullOrWhiteSpace(_username))
+            {
+                users[_username] = new
+                {
+                    Total = ComputeSentChestsLocked(_getCurrentTotal()),
+                    Last = Math.Max(0, _getLastMatchChests()),
+                    Online = true,
+                };
+            }
+            foreach (var p in _roster.Values)
+            {
+                if (!users.ContainsKey(p.Username))
+                {
+                    users[p.Username] = new
+                    {
+                        Total = p.Total,
+                        Last = p.Last,
+                        Online = p.Online,
+                    };
+                }
+            }
+            json = JsonSerializer.Serialize(new
+            {
+                Code = "FS-01",
+                Data = new { Users = users },
+            });
         }
         try
         {
@@ -401,7 +488,7 @@ public sealed class FriendsRoomService : IDisposable
 
     private async Task ReceiveLoopAsync(ClientWebSocket ws, CancellationToken ct)
     {
-        var buffer = new byte[16 * 1024];
+        var buffer = new byte[32 * 1024];
         using var ms = new MemoryStream();
         while (ws.State == WebSocketState.Open && !ct.IsCancellationRequested)
         {
@@ -428,89 +515,196 @@ public sealed class FriendsRoomService : IDisposable
             var root = doc.RootElement;
             if (root.ValueKind != JsonValueKind.Object) return;
 
-            var type = root.TryGetProperty("type", out var tEl) && tEl.ValueKind == JsonValueKind.String
-                ? tEl.GetString()!.ToLowerInvariant()
-                : "update";
+            var code = GetString(root, "Code") ?? GetString(root, "code");
+            if (string.IsNullOrWhiteSpace(code)) return;
 
-            if (type is "pong" or "ping") return;
+            var hasData = root.TryGetProperty("Data", out var data) || root.TryGetProperty("data", out data);
 
-            if (type is "peers" or "room" or "sync" or "state")
+            switch (code.ToUpperInvariant())
             {
-                if (TryGetPeersArray(root, out var arr))
-                {
-                    _peers.Clear();
-                    foreach (var item in arr.EnumerateArray())
-                    {
-                        UpsertPeerElement(item);
-                    }
-                    _onChanged();
+                case "HB-00":
+                case "HB-01":
                     return;
-                }
-            }
 
-            var peerId = GetStringProp(root, "id") ?? GetStringProp(root, "username") ?? GetStringProp(root, "name");
-            if (string.IsNullOrWhiteSpace(peerId) || peerId == _clientId) return;
+                case "FS-00":
+                    _ = Task.Run(SendFullSyncAsync);
+                    return;
 
-            if (type == "leave")
-            {
-                _peers.TryRemove(peerId, out _);
-                _onChanged();
-                return;
-            }
+                case "CU-01":
+                case "UC-01":
+                    if (hasData && data.ValueKind == JsonValueKind.Object)
+                    {
+                        var user = GetString(data, "User") ?? GetString(data, "Username");
+                        var total = GetInt(data, "Total") ?? GetInt(data, "Amount");
+                        var last = GetInt(data, "Last") ?? 0;
+                        if (!string.IsNullOrWhiteSpace(user) && total.HasValue)
+                        {
+                            UpsertPeer(user, total.Value, last, online: true, additive: false);
+                        }
+                    }
+                    return;
 
-            if (type is "join" or "update" or "state")
-            {
-                UpsertPeerElement(root);
-                _onChanged();
-                if (type == "join")
-                {
-                    // Reply with our current count so newly joined peers see us on stateless relays
-                    _ = Task.Run(SendMyUpdateAsync);
-                }
+                case "CU-00":
+                case "UC-00":
+                    if (hasData && data.ValueKind == JsonValueKind.Object)
+                    {
+                        var user = GetString(data, "User") ?? GetString(data, "Username");
+                        var amt = GetInt(data, "Amount") ?? GetInt(data, "Total");
+                        var last = GetInt(data, "Last") ?? amt ?? 0;
+                        if (!string.IsNullOrWhiteSpace(user) && amt.HasValue)
+                        {
+                            UpsertPeer(user, amt.Value, last, online: true, additive: true);
+                        }
+                    }
+                    return;
+
+                case "LV-00":
+                    if (hasData && data.ValueKind == JsonValueKind.Object)
+                    {
+                        var user = GetString(data, "User") ?? GetString(data, "Username");
+                        if (!string.IsNullOrWhiteSpace(user))
+                        {
+                            MarkPeerOffline(user);
+                        }
+                    }
+                    return;
+
+                case "FS-01":
+                    if (hasData && data.ValueKind == JsonValueKind.Object &&
+                        (data.TryGetProperty("Users", out var usersEl) || data.TryGetProperty("users", out usersEl)) &&
+                        usersEl.ValueKind == JsonValueKind.Object)
+                    {
+                        var changed = false;
+                        lock (_lock)
+                        {
+                            foreach (var prop in usersEl.EnumerateObject())
+                            {
+                                var name = prop.Name.Trim();
+                                if (string.IsNullOrWhiteSpace(name) || name.Equals(_username, StringComparison.OrdinalIgnoreCase)) continue;
+                                int total = 0, last = 0;
+                                bool online = true;
+                                if (prop.Value.ValueKind == JsonValueKind.Number && prop.Value.TryGetInt32(out var n))
+                                {
+                                    total = Math.Max(0, n);
+                                }
+                                else if (prop.Value.ValueKind == JsonValueKind.Object)
+                                {
+                                    total = Math.Max(0, GetInt(prop.Value, "Total") ?? GetInt(prop.Value, "Amount") ?? 0);
+                                    last = Math.Max(0, GetInt(prop.Value, "Last") ?? 0);
+                                    online = GetBool(prop.Value, "Online") ?? true;
+                                }
+
+                                if (_roster.TryGetValue(name, out var existing))
+                                {
+                                    // Keep the freshest/higher total when syncing offline history
+                                    if (total >= existing.Total)
+                                    {
+                                        existing.Total = total;
+                                        if (last > 0) existing.Last = last;
+                                    }
+                                    if (online) existing.Online = true;
+                                    existing.UpdatedUtc = DateTime.UtcNow;
+                                }
+                                else
+                                {
+                                    _roster[name] = new RoomPeer
+                                    {
+                                        Username = name,
+                                        Total = total,
+                                        Last = last,
+                                        Online = online,
+                                        IsSelf = false,
+                                        UpdatedUtc = DateTime.UtcNow,
+                                    };
+                                }
+                                changed = true;
+                            }
+                            if (changed) PersistRosterLocked();
+                        }
+                        if (changed) _onChanged();
+                    }
+                    return;
             }
         }
         catch
         {
-            // Ignore non-JSON or malformed messages from relay
+            // Ignore malformed relay messages
         }
     }
 
-    private static bool TryGetPeersArray(JsonElement root, out JsonElement arr)
+    private void UpsertPeer(string rawName, int amount, int last, bool online, bool additive)
     {
-        foreach (var prop in new[] { "peers", "members", "users", "clients" })
+        var name = rawName.Trim();
+        if (name.Length > 20) name = name[..20];
+        if (string.IsNullOrWhiteSpace(name)) return;
+
+        lock (_lock)
         {
-            if (root.TryGetProperty(prop, out arr) && arr.ValueKind == JsonValueKind.Array)
-                return true;
+            if (name.Equals(_username, StringComparison.OrdinalIgnoreCase)) return;
+            if (_roster.TryGetValue(name, out var existing))
+            {
+                existing.Username = name;
+                existing.Total = Math.Max(0, additive ? existing.Total + amount : amount);
+                if (last > 0 || !additive) existing.Last = Math.Max(0, last);
+                existing.Online = online;
+                existing.UpdatedUtc = DateTime.UtcNow;
+            }
+            else
+            {
+                _roster[name] = new RoomPeer
+                {
+                    Username = name,
+                    Total = Math.Max(0, amount),
+                    Last = Math.Max(0, last),
+                    Online = online,
+                    IsSelf = false,
+                    UpdatedUtc = DateTime.UtcNow,
+                };
+            }
+            PersistRosterLocked();
         }
-        arr = default;
-        return false;
+        _onChanged();
     }
 
-    private void UpsertPeerElement(JsonElement el)
+    private void MarkPeerOffline(string rawName)
     {
-        if (el.ValueKind != JsonValueKind.Object) return;
-        var username = GetStringProp(el, "username") ?? GetStringProp(el, "name") ?? "Player";
-        var id = GetStringProp(el, "id") ?? username;
-        if (id == _clientId) return;
-
-        var chests = GetIntProp(el, "chests") ?? GetIntProp(el, "count") ?? 0;
-        _peers[id] = new RoomPeer
+        var name = rawName.Trim();
+        if (string.IsNullOrWhiteSpace(name)) return;
+        var changed = false;
+        lock (_lock)
         {
-            Id = id,
-            Username = username,
-            Chests = Math.Max(0, chests),
-            IsSelf = false,
-            LastSeenUtc = DateTime.UtcNow,
-        };
+            if (_roster.TryGetValue(name, out var peer) && peer.Online)
+            {
+                peer.Online = false;
+                peer.UpdatedUtc = DateTime.UtcNow;
+                PersistRosterLocked();
+                changed = true;
+            }
+        }
+        if (changed) _onChanged();
     }
 
-    private static string? GetStringProp(JsonElement el, string name) =>
-        el.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
-
-    private static int? GetIntProp(JsonElement el, string name)
+    private static string? GetString(JsonElement el, string name)
     {
-        if (!el.TryGetProperty(name, out var v)) return null;
-        if (v.ValueKind == JsonValueKind.Number && v.TryGetInt32(out var i)) return i;
+        if (el.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String) return v.GetString();
+        var lower = char.ToLowerInvariant(name[0]) + name[1..];
+        if (el.TryGetProperty(lower, out v) && v.ValueKind == JsonValueKind.String) return v.GetString();
+        return null;
+    }
+
+    private static int? GetInt(JsonElement el, string name)
+    {
+        if (el.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.Number && v.TryGetInt32(out var i)) return i;
+        var lower = char.ToLowerInvariant(name[0]) + name[1..];
+        if (el.TryGetProperty(lower, out v) && v.ValueKind == JsonValueKind.Number && v.TryGetInt32(out i)) return i;
+        return null;
+    }
+
+    private static bool? GetBool(JsonElement el, string name)
+    {
+        if (el.TryGetProperty(name, out var v) && (v.ValueKind == JsonValueKind.True || v.ValueKind == JsonValueKind.False)) return v.GetBoolean();
+        var lower = char.ToLowerInvariant(name[0]) + name[1..];
+        if (el.TryGetProperty(lower, out v) && (v.ValueKind == JsonValueKind.True || v.ValueKind == JsonValueKind.False)) return v.GetBoolean();
         return null;
     }
 

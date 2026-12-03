@@ -138,6 +138,23 @@ button:active{transform:scale(.97)}
     </div>
   </section>
 
+  <!-- 2.5 Friends -->
+  <section id="friends" class="card">
+    <div class="card-head"><h2 class="card-title">Friends</h2><span id="friendsStatus" class="text-xs text-zinc-400">Not connected</span></div>
+    <div class="px-4 pb-4 flex flex-col sm:flex-row gap-2">
+      <input type="text" id="friendNameInput" maxlength="20" aria-label="Username" placeholder="Username" autocomplete="off" spellcheck="false" class="min-w-0 sm:w-48 px-3 py-2.5 rounded-xl bg-zinc-950 text-sm text-white placeholder-zinc-500 focus:outline-none focus:ring-1 focus:ring-amber-400/60">
+      <input type="url" id="friendServerInput" maxlength="200" aria-label="Server link" placeholder="wss://..." autocomplete="off" spellcheck="false" class="min-w-0 flex-1 px-3 py-2.5 rounded-xl bg-zinc-950 text-sm text-white placeholder-zinc-500 focus:outline-none focus:ring-1 focus:ring-amber-400/60">
+      <button type="button" id="friendJoinBtn" onclick="handleRoomButton(event)" title="Click to join (Shift+Click to include total chests)" class="px-4 py-2.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-zinc-950 font-bold text-xs shrink-0 cursor-pointer">Join</button>
+    </div>
+    <div id="friendsTotalWrap" class="hidden px-4 pb-3">
+      <div class="px-4 py-3 rounded-xl bg-zinc-950 flex items-center justify-between gap-3">
+        <div><div class="text-sm font-bold text-white">Group total</div><div id="friendsTotalSub" class="text-xs text-zinc-400">1 player</div></div>
+        <div id="friendsTotal" class="text-2xl font-black text-amber-300 tabular-nums">0</div>
+      </div>
+    </div>
+    <ul id="friendsList" class="divide-y divide-zinc-800"></ul>
+  </section>
+
   <!-- 3. Chest Types -->
   <section id="chestTypes" class="card">
     <div class="card-head"><h2 class="card-title">Chest Types</h2><span class="text-xs text-zinc-400">Breakdown</span></div>
@@ -279,26 +296,6 @@ button:active{transform:scale(.97)}
           </div>
         </div>
       </div>
-    </div>
-  </section>
-
-  <!-- 7. Friends Room -->
-  <section id="friendsRoom" class="card">
-    <div class="card-head">
-      <div class="flex items-center gap-2">
-        <h2 class="card-title">Friends</h2>
-        <span id="roomStatusBadge" class="hidden text-[10px] font-bold px-2 py-0.5 rounded-md bg-emerald-400/15 text-emerald-300">Connected</span>
-      </div>
-      <span id="roomTotalBadge" class="text-xs font-bold text-zinc-400 tabular-nums"></span>
-    </div>
-    <div class="px-4 pb-4 space-y-3">
-      <div class="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
-        <input type="text" id="friendNameInput" aria-label="Username" placeholder="Username" maxlength="32" class="sm:w-44 px-3 py-2 rounded-xl bg-zinc-950 text-sm text-white placeholder-zinc-500 focus:outline-none focus:ring-1 focus:ring-amber-400/60">
-        <input type="text" id="friendLinkInput" aria-label="Room link" spellcheck="false" autocomplete="off" placeholder="wss://..." class="flex-1 px-3 py-2 rounded-xl bg-zinc-950 text-sm text-white placeholder-zinc-500 focus:outline-none focus:ring-1 focus:ring-amber-400/60">
-        <button type="button" id="friendJoinBtn" onclick="handleRoomButton(event)" title="Click to join (Shift+Click to include total chests)" class="px-4 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 text-zinc-950 font-bold text-xs shrink-0 cursor-pointer">Join</button>
-      </div>
-      <div id="roomErrorText" class="hidden text-xs text-rose-400"></div>
-      <div id="roomPeersList" class="hidden divide-y divide-zinc-800 rounded-xl bg-zinc-950 overflow-hidden"></div>
     </div>
   </section>
 
@@ -789,16 +786,40 @@ function showToast(msg) {
   setTimeout(() => { el.classList.add('opacity-0', 'translate-y-2'); setTimeout(() => el.remove(), 300); }, 2400);
 }
 
-/* ---------- Friends Room ---------- */
+/* ---------- Friends Room (Roblox chat color algorithm + offline right-click remove) ---------- */
+const ROBLOX_CHAT_COLORS = [
+  '#FD2943', // Bright red
+  '#01A2FF', // Bright blue
+  '#02B857', // Earth green
+  '#A855F7', // Bright violet (dark-UI friendly)
+  '#DA8541', // Bright orange
+  '#F5CD30', // Bright yellow
+  '#E8BAC8', // Light reddish violet
+  '#D7C59A'  // Brick yellow
+];
+
+function robloxNameColor(name) {
+  const s = String(name || '');
+  let value = 0;
+  for (let i = 0; i < s.length; i++) {
+    let cVal = s.charCodeAt(i);
+    let reverseIndex = s.length - i;
+    if (s.length % 2 === 1) reverseIndex -= 1;
+    if (reverseIndex % 4 >= 2) cVal = -cVal;
+    value += cVal;
+  }
+  const idx = ((value % ROBLOX_CHAT_COLORS.length) + ROBLOX_CHAT_COLORS.length) % ROBLOX_CHAT_COLORS.length;
+  return ROBLOX_CHAT_COLORS[idx];
+}
+
 function renderFriendsRoom(room) {
   if (!room) return;
   const nameInp = $('friendNameInput');
-  const linkInp = $('friendLinkInput');
+  const linkInp = $('friendServerInput');
   const btn = $('friendJoinBtn');
-  const badge = $('roomStatusBadge');
-  const totalBadge = $('roomTotalBadge');
-  const errEl = $('roomErrorText');
-  const list = $('roomPeersList');
+  const status = $('friendsStatus');
+  const wrap = $('friendsTotalWrap');
+  const list = $('friendsList');
 
   if (nameInp && document.activeElement !== nameInp && room.username && !nameInp.value) {
     nameInp.value = room.username;
@@ -813,53 +834,63 @@ function renderFriendsRoom(room) {
 
   if (btn) {
     btn.textContent = active ? 'Leave' : 'Join';
-    btn.className = active
-      ? 'px-4 py-2 rounded-xl bg-zinc-800 hover:bg-zinc-700 text-zinc-100 font-bold text-xs shrink-0 cursor-pointer'
-      : 'px-4 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 text-zinc-950 font-bold text-xs shrink-0 cursor-pointer';
+    btn.className = 'px-4 py-2.5 rounded-xl font-bold text-xs shrink-0 cursor-pointer ' +
+      (active ? 'bg-zinc-800 hover:bg-zinc-700 text-zinc-100' : 'bg-amber-400 hover:bg-amber-300 text-zinc-950');
   }
 
-  if (badge) {
-    if (room.connected) {
-      badge.className = 'text-[10px] font-bold px-2 py-0.5 rounded-md bg-emerald-400/15 text-emerald-300';
-      badge.textContent = room.includeTotal ? 'Connected · Full' : 'Connected';
-    } else if (room.connecting) {
-      badge.className = 'text-[10px] font-bold px-2 py-0.5 rounded-md bg-amber-400/15 text-amber-300';
-      badge.textContent = 'Connecting…';
-    } else {
-      badge.className = 'hidden';
-    }
+  if (!active) {
+    status.textContent = room.error || 'Not connected';
+    status.className = room.error ? 'text-xs font-medium text-rose-400' : 'text-xs text-zinc-400';
+    list.innerHTML = '';
+    wrap.classList.add('hidden');
+    return;
   }
 
-  if (errEl) {
-    if (room.error) {
-      errEl.textContent = room.error;
-      errEl.classList.remove('hidden');
-    } else {
-      errEl.classList.add('hidden');
-    }
+  if (room.connected) {
+    const online = room.onlineCount ?? 1;
+    status.textContent = `${online} online`;
+    status.className = 'text-xs font-medium text-emerald-400';
+  } else {
+    status.textContent = room.error || 'Connecting...';
+    status.className = 'text-xs font-medium text-amber-300';
   }
 
   const peers = room.peers || [];
-  if (totalBadge) {
-    totalBadge.textContent = active ? `Total: ${(room.roomTotal ?? 0).toLocaleString()}` : '';
-  }
+  wrap.classList.remove('hidden');
+  $('friendsTotal').textContent = (room.roomTotal ?? 0).toLocaleString();
+  $('friendsTotalSub').textContent = `${peers.length} ${peers.length === 1 ? 'player' : 'players'}`;
 
-  if (list) {
-    if (active && peers.length) {
-      list.classList.remove('hidden');
-      list.innerHTML = peers.map(p => `
-        <div class="flex items-center justify-between px-3.5 py-2.5 text-sm">
-          <div class="flex items-center gap-2 min-w-0">
-            <span class="w-2 h-2 rounded-full ${p.isSelf ? 'bg-amber-400' : 'bg-emerald-400'} shrink-0"></span>
-            <span class="font-semibold truncate ${p.isSelf ? 'text-amber-300' : 'text-zinc-200'}">${esc(p.username)}${p.isSelf ? ' (you)' : ''}</span>
-          </div>
-          <span class="font-bold text-white tabular-nums shrink-0">${(p.chests ?? 0).toLocaleString()}</span>
-        </div>`).join('');
-    } else {
-      list.classList.add('hidden');
-      list.innerHTML = '';
+  list.innerHTML = peers.map(p => {
+    const color = robloxNameColor(p.username);
+    const offlineAttr = !p.isSelf && !p.online
+      ? `oncontextmenu="removeOfflineFriend(event, '${encodeURIComponent(p.username)}')" title="Right-click to remove"`
+      : '';
+    const lastBadge = `<span class="text-sm font-extrabold text-amber-400 tabular-nums leading-none">(+${(p.last ?? 0).toLocaleString()})</span>`;
+    return `
+      <li ${offlineAttr} class="flex items-center justify-between gap-3 px-4 py-3 ${p.online ? '' : 'opacity-50 cursor-context-menu'}">
+        <div class="flex items-center gap-2 min-w-0">
+          <span class="text-sm font-bold truncate" style="color:${color}">${esc(p.username)}</span>
+          ${p.isSelf ? '<span class="px-1.5 py-0.5 rounded-md bg-amber-400/15 text-amber-300 text-[10px] font-bold">You</span>' : ''}
+          ${p.online ? '' : '<span class="px-1.5 py-0.5 rounded-md bg-zinc-800 text-zinc-400 text-[10px] font-bold">Offline</span>'}
+        </div>
+        <div class="flex items-baseline gap-1.5 shrink-0">
+          <span class="text-lg font-extrabold text-white tabular-nums leading-none">${(p.chests ?? 0).toLocaleString()}</span>
+          ${lastBadge}
+        </div>
+      </li>`;
+  }).join('');
+}
+
+async function removeOfflineFriend(e, encodedName) {
+  e.preventDefault();
+  const name = decodeURIComponent(encodedName);
+  try {
+    const res = await fetch(`/api/room/peer/${encodedName}`, { method: 'DELETE' });
+    if (res.ok) {
+      applyState(await res.json());
+      showToast(`Removed ${name}`);
     }
-  }
+  } catch (err) {}
 }
 
 async function handleRoomButton(e) {
@@ -874,10 +905,10 @@ async function handleRoomButton(e) {
     return;
   }
 
-  const url = ($('friendLinkInput')?.value || '').trim();
+  const url = ($('friendServerInput')?.value || '').trim();
   const username = ($('friendNameInput')?.value || '').trim();
   const includeTotal = !!(e && e.shiftKey);
-  if (!url) { showToast('Enter a room link'); return; }
+  if (!url) { showToast('Enter a server link'); return; }
   try {
     const res = await fetch('/api/room/join', {
       method: 'POST',

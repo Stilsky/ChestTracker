@@ -247,6 +247,12 @@ public static class BackendHost
             return Results.Text(trackerService.GetStateJson(), "application/json; charset=utf-8");
         });
 
+        app.MapDelete("/api/room/peer/{username}", (string username) =>
+        {
+            trackerService.Room.RemoveOfflinePeer(Uri.UnescapeDataString(username));
+            return Results.Text(trackerService.GetStateJson(), "application/json; charset=utf-8");
+        });
+
         return new BackendInstance(app, trackerService, port);
     }
 }
