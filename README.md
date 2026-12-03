@@ -1,4 +1,4 @@
-# ChestTracker Linux
+# ChestTracker
 
 Native Linux desktop app for tracking Fortnite chests, treasures, daily stats, and match history from `.replay` files — with a live dark dashboard, transparent click-through in-game overlay (Wayland + Xorg), system tray icon, and `.AppImage` packaging.
 
