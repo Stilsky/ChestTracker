@@ -8,6 +8,8 @@
     <InvariantGlobalization>false</InvariantGlobalization>
     <!-- Reflection is used by Unreal.Core / FortniteReplayReader for NetFieldExport discovery: never trim. -->
     <PublishTrimmed>false</PublishTrimmed>
+    <!-- Arch Linux dotnet-sdk splits/omits AspNetCore prune metadata -->
+    <AllowMissingPrunePackageData>true</AllowMissingPrunePackageData>
     <ServerGarbageCollection>false</ServerGarbageCollection>
     <ConcurrentGarbageCollection>false</ConcurrentGarbageCollection>
     <TieredPGO>true</TieredPGO>

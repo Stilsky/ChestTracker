@@ -8,7 +8,7 @@ Built on the patched `Unreal.Core` and `FortniteReplayReader` libraries and ches
 
 ### 1. Install dependencies
 ```bash
-sudo pacman -S --needed git dotnet-sdk-10.0 cmake gcc pkgconf gtk3 webkit2gtk-4.1 gtk-layer-shell libayatana-appindicator libx11 libxext curl fuse2
+sudo pacman -S --needed git dotnet-sdk-10.0 aspnet-targeting-pack-10.0 cmake gcc pkgconf gtk3 webkit2gtk-4.1 gtk-layer-shell libayatana-appindicator libx11 libxext curl fuse2
 ```
 
 ### 2. Clone the repository

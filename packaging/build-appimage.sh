@@ -26,6 +26,7 @@ dotnet publish "${ROOT_DIR}/backend/ChestTrackerBackend.csproj" \
   -p:PublishSingleFile=true \
   -p:PublishTrimmed=false \
   -p:IncludeNativeLibrariesForSelfExtract=true \
+  -p:AllowMissingPrunePackageData=true \
   -o "${BUILD_DIR}/backend-publish"
 
 cp "${BUILD_DIR}/backend-publish/chesttracker-backend" "${APPDIR}/usr/bin/chesttracker-backend"
