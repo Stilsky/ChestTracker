@@ -102,8 +102,12 @@ function renderOverlay(state) {
   const list = $('ovItems');
   const banner = $('ovUnlockedBanner');
 
+  const alpha = (Number(opacity) / 100).toFixed(2);
   root.style.transform = `scale(${(Number(uiScale) / 100).toFixed(2)})`;
-  box.style.opacity = (Number(opacity) / 100).toFixed(2);
+  box.style.opacity = '1';
+  box.style.backgroundColor = `rgba(17, 17, 20, ${alpha})`;
+  box.style.borderColor = `rgba(39, 39, 42, ${alpha})`;
+  header.style.borderBottomColor = `rgba(39, 39, 42, ${(Number(opacity) / 100 * 0.8).toFixed(2)})`;
   box.classList.toggle('unlocked-ring', !locked);
   banner.classList.toggle('hidden', locked);
   header.classList.toggle('hidden', !cfg.header);
@@ -148,7 +152,7 @@ function renderOverlay(state) {
   } else {
     list.className = 'space-y-1.5';
     list.innerHTML = enabled.slice(0, 6).map(item => `
-      <div class="flex items-center justify-between gap-3 px-2.5 py-1.5 rounded-lg bg-[#14181E] border-l-[3px]" style="border-left-color:${item.color}">
+      <div class="flex items-center justify-between gap-3 px-2.5 py-1.5 rounded-lg border-l-[3px]" style="background-color:rgba(20,24,30,${alpha});border-left-color:${item.color}">
         <div class="flex items-center gap-2 min-w-0">${renderIconBadge(item.icon, item.color, 'w-4 h-4')}<span class="text-zinc-300 font-medium truncate" style="font-size:${labelPx}px">${esc(item.label)}</span></div>
         <span class="font-bold text-white tabular-nums shrink-0 leading-none" style="font-size:${valPx}px">${valFor(item.id)}</span>
       </div>`).join('');

@@ -92,19 +92,6 @@ button:active{transform:scale(.97)}
 
 <main class="max-w-6xl w-full mx-auto px-3 sm:px-5 py-6 space-y-4">
 
-  <!-- Live Status Bar -->
-  <div class="flex items-center justify-between gap-2 px-1 text-xs text-zinc-400">
-    <div class="flex items-center gap-2 min-w-0">
-      <span id="liveDot" class="w-2 h-2 rounded-full bg-zinc-600 shrink-0"></span>
-      <span id="liveStatusText" class="truncate">Connecting to local backend…</span>
-      <span id="scanProgressBadge" class="hidden px-2 py-0.5 rounded-md bg-amber-400/15 text-amber-300 text-[10px] font-bold tabular-nums"></span>
-    </div>
-    <div class="flex items-center gap-2 shrink-0">
-      <a href="/overlay" target="_blank" class="px-2.5 py-1 rounded-lg bg-[#111114] border border-zinc-800 hover:border-zinc-700 text-zinc-300 hover:text-white text-[11px] font-semibold">Open /overlay</a>
-      <button type="button" onclick="openSettingsModal()" class="px-2.5 py-1 rounded-lg bg-[#111114] border border-zinc-800 hover:border-zinc-700 text-zinc-300 hover:text-white text-[11px] font-semibold cursor-pointer">Settings</button>
-    </div>
-  </div>
-
   <!-- 1. Hero -->
   <section id="stats" class="card">
     <div class="grid grid-cols-1 lg:grid-cols-12 divide-y lg:divide-y-0 lg:divide-x divide-zinc-800 items-stretch">
@@ -282,7 +269,7 @@ button:active{transform:scale(.97)}
         <div id="ovSlidersGrid" class="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div id="ovOpacityCard" class="p-3.5 rounded-xl bg-zinc-950 border border-zinc-800/80">
             <div class="flex items-center justify-between text-xs mb-2"><span class="font-semibold text-zinc-300">Opacity</span><span id="ovOpacityPct" class="font-bold text-amber-300 tabular-nums">88%</span></div>
-            <input type="range" id="ovOpacityRange" min="15" max="100" value="88" oninput="onOverlayControlChange()" class="w-full accent-amber-400 cursor-pointer">
+            <input type="range" id="ovOpacityRange" min="0" max="100" value="88" oninput="onOverlayControlChange()" class="w-full accent-amber-400 cursor-pointer">
           </div>
           <div id="ovTextCard" class="p-3.5 rounded-xl bg-zinc-950 border border-zinc-800/80">
             <div class="flex items-center justify-between text-xs mb-2"><span class="font-semibold text-zinc-300">Label Text Size</span><span id="ovTextPct" class="font-bold text-amber-300 tabular-nums">100%</span></div>
@@ -311,7 +298,7 @@ button:active{transform:scale(.97)}
           </div>
           <div id="ovScaleBar" class="mt-3 pt-2.5 border-t border-zinc-800/80 flex items-center gap-2.5 bg-[#111114] px-3 py-2 rounded-xl border border-zinc-800/80">
             <span class="text-[10px] font-bold tracking-[0.06em] uppercase text-zinc-400 shrink-0">UI Scale</span>
-            <input type="range" id="ovScaleRange" min="75" max="135" step="5" value="100" oninput="onOverlayControlChange()" class="w-full accent-amber-400 cursor-pointer">
+            <input type="range" id="ovScaleRange" min="35" max="135" step="5" value="100" oninput="onOverlayControlChange()" class="w-full accent-amber-400 cursor-pointer">
             <span id="ovScalePct" class="text-xs font-bold text-amber-300 tabular-nums w-10 text-right shrink-0">100%</span>
           </div>
         </div>
@@ -628,7 +615,11 @@ function updateOverlayPreview() {
   $('ovTextPct').innerText = `${textScale}%`;
   $('ovLayoutBadge').innerText = currentLayout;
   const box = $('ovPreviewBox'), stage = $('ovPreviewStage');
-  box.style.opacity = (Number(opacity)/100).toFixed(2);
+  const alpha = (Number(opacity)/100).toFixed(2);
+  box.style.opacity = '1';
+  box.style.backgroundColor = `rgba(17, 17, 20, ${alpha})`;
+  box.style.borderColor = `rgba(39, 39, 42, ${alpha})`;
+  $('ovPreviewHeader').style.borderBottomColor = `rgba(39, 39, 42, ${(Number(opacity)/100 * 0.8).toFixed(2)})`;
   box.style.transform = `scale(${(Number(uiScale)/100).toFixed(2)})`;
   box.style.transformOrigin = 'center center';
   const compact = currentLayout === 'minimal' || currentLayout === 'stacked' || currentLayout === 'hero';
@@ -668,7 +659,7 @@ function updateOverlayPreview() {
   } else {
     list.className = 'space-y-1.5';
     list.innerHTML = enabled.slice(0, 6).map(item => `
-      <div class="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-[#14181E] border-l-[3px]" style="border-left-color:${item.color}">
+      <div class="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg border-l-[3px]" style="background-color:rgba(20,24,30,${alpha});border-left-color:${item.color}">
         <div class="flex items-center gap-2 min-w-0">${renderIconBadge(item.icon, item.color, 'w-4 h-4')}<span class="text-zinc-300 font-medium truncate" style="font-size:${labelPx}px">${esc(item.label)}</span></div>
         <span class="font-bold text-white tabular-nums shrink-0 leading-none" style="font-size:${valPx}px">${valFor(item.id)}</span>
       </div>`).join('');
@@ -796,20 +787,6 @@ function applyState(state, syncOverlayInputs = false) {
   const r = state.records || {};
   const st = state.status || {};
 
-  // Status bar
-  const dot = $('liveDot');
-  dot.className = `w-2 h-2 rounded-full shrink-0 ${st.isLive ? 'bg-amber-400 animate-pulse' : (st.replayDirExists ? 'bg-emerald-400' : 'bg-zinc-500')}`;
-  $('liveStatusText').innerText = st.isLive
-    ? `Match in progress${st.liveChests > 0 ? ` (+${st.liveChests} chests)` : ''} · Watching ${st.replayDir}`
-    : (st.replayDirExists ? `Watching ${st.replayDir}` : `Waiting for replay folder: ${st.replayDir}`);
-  const prog = $('scanProgressBadge');
-  if (st.isScanning && st.scanTotal > 0) {
-    prog.classList.remove('hidden');
-    prog.innerText = `Parsing ${st.scanDone}/${st.scanTotal}`;
-  } else {
-    prog.classList.add('hidden');
-  }
-
   // Hero
   $('statGlobal').innerText = (h.totalChests ?? 0).toLocaleString();
   $('statMatches').innerText = `${(h.matchesCount ?? 0).toLocaleString()} ${h.matchesCount === 1 ? 'match' : 'matches'}`;
@@ -893,10 +870,7 @@ function connectSse() {
       first = false;
     } catch (e) {}
   });
-  es.onerror = () => {
-    $('liveDot').className = 'w-2 h-2 rounded-full bg-rose-500 shrink-0';
-    $('liveStatusText').innerText = 'Reconnecting to local backend…';
-  };
+  es.onerror = () => {};
 }
 
 document.addEventListener('keydown', e => {

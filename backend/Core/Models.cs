@@ -139,9 +139,9 @@ public sealed class OverlaySettings
     public void Normalize()
     {
         Layout = Layout is "simple" or "minimal" or "stacked" or "hero" ? Layout : "simple";
-        Opacity = Math.Clamp(Opacity, 15, 100);
+        Opacity = Math.Clamp(Opacity, 0, 100);
         TextScale = Math.Clamp(TextScale, 75, 135);
-        UiScale = Math.Clamp(UiScale, 75, 135);
+        UiScale = Math.Clamp(UiScale, 35, 135);
         var defaults = DefaultRows();
         var validIds = defaults.Select(r => r.Id).ToHashSet(StringComparer.OrdinalIgnoreCase);
         Rows ??= new List<OverlayRowConfig>();
