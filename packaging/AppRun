@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+HERE="$(dirname "$(readlink -f "${0}")")"
+export PATH="${HERE}/usr/bin:${PATH}"
+export LD_LIBRARY_PATH="${HERE}/usr/lib:${LD_LIBRARY_PATH:-}"
+export XDG_DATA_DIRS="${HERE}/usr/share:${XDG_DATA_DIRS:-/usr/local/share:/usr/share}"
+export CHESTTRACKER_BACKEND="${HERE}/usr/bin/chesttracker-backend"
+
+# Keep working directory pointing to usr/bin so relative wwwroot lookup always succeeds
+cd "${HERE}/usr/bin"
+exec "${HERE}/usr/bin/chesttracker-shell" "$@"

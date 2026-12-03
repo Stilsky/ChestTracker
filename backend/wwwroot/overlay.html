@@ -1,0 +1,173 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>ChestTracker Overlay</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@500;600;700;800;900&display=swap" rel="stylesheet">
+<style>
+html, body {
+  margin: 0;
+  padding: 0;
+  background: transparent !important;
+  overflow: hidden;
+  user-select: none;
+  -webkit-user-select: none;
+  font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+  color: #F4F4F5;
+}
+#overlayRoot {
+  display: inline-block;
+  padding: 6px;
+  transform-origin: top left;
+}
+.unlocked-ring {
+  outline: 2px dashed rgba(251, 191, 36, 0.85);
+  outline-offset: 2px;
+  cursor: move;
+}
+</style>
+</head>
+<body>
+<div id="overlayRoot">
+  <div id="ovBox" class="rounded-2xl bg-[#111114] border border-zinc-800 p-2.5 sm:p-3 transition-all duration-150" style="opacity: 0.88;">
+    <div id="ovHeader" class="flex items-center justify-between pb-1.5 mb-2 px-0.5 border-b border-zinc-800/80 gap-4">
+      <span class="text-[10px] font-bold tracking-[0.06em] uppercase text-zinc-400">Chest Tracker</span>
+      <span id="ovLastDelta" class="text-xs font-extrabold text-amber-300 tabular-nums">+0</span>
+    </div>
+    <div id="ovItems" class="space-y-1.5"></div>
+    <div id="ovUnlockedBanner" class="hidden mt-2 pt-1.5 border-t border-amber-400/30 text-center text-[10px] font-bold tracking-[0.05em] uppercase text-amber-300">
+      Unlocked · Drag to Move
+    </div>
+  </div>
+</div>
+
+<script>
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+
+const ICONS = {
+  open:'https://chesttracker.xyz/assets/icon-open.png?v=9f9e493448',
+  dest:'https://chesttracker.xyz/assets/icon-dest.png?v=4636b8b1ec',
+  rare:'https://chesttracker.xyz/assets/icon-rare.png?v=3d25744ba1',
+  sprite:'https://chesttracker.xyz/assets/icon-sprite.png?v=27a6cfe91d',
+  jeweled:'https://chesttracker.xyz/assets/icon-jeweled.png?v=f6480ef6e9',
+  cursed:'https://chesttracker.xyz/assets/icon-cursed.png?v=18143a93e1',
+  liquid:'https://chesttracker.xyz/assets/icon-liquid.png?v=dcbfe7879d',
+  wanted:'https://chesttracker.xyz/assets/icon-wanted.png?v=e101ac34c2'
+};
+
+const ROW_META = {
+  global:  {label:'Global',        color:'#B5A4E8', icon:ICONS.open},
+  opened:  {label:'Opened',        color:'#E8C36A', icon:ICONS.open},
+  broken:  {label:'Destroyed',     color:'#E08A7E', icon:ICONS.dest},
+  rare:    {label:'Rare Chest',    color:'#22D3EE', icon:ICONS.rare},
+  sprite:  {label:'Sprite Chest',  color:'#A78BFA', icon:ICONS.sprite},
+  cursed:  {label:'Cursed Sprite', color:'#A3E635', icon:ICONS.cursed},
+  jeweled: {label:'Jeweled Sprite',color:'#F87171', icon:ICONS.jeweled},
+  liquid:  {label:'Liquid Gold',   color:'#F5C842', icon:ICONS.liquid},
+  buried:  {label:'Buried',        color:'#C4A484', icon:null},
+  wanted:  {label:'Wanted Poster', color:'#F472B6', icon:ICONS.wanted}
+};
+
+const LAYOUT_SETTINGS = {
+  simple:  {rows:true,  textSize:true,  opacity:true, header:true},
+  minimal: {rows:false, textSize:false, opacity:true, header:false},
+  stacked: {rows:false, textSize:true,  opacity:true, header:false},
+  hero:    {rows:false, textSize:false, opacity:true, header:false}
+};
+
+function renderIconBadge(iconUrl, color, sizeClass = 'w-5 h-5') {
+  if (iconUrl) {
+    return `<img src="${iconUrl}" onerror="this.style.display='none';this.nextElementSibling.style.display='inline-block'" alt="" class="${sizeClass} object-contain shrink-0"><span class="hidden w-2.5 h-2.5 rounded-full shrink-0" style="background:${color}; box-shadow: 0 0 8px ${color}88"></span>`;
+  }
+  return `<span class="w-2.5 h-2.5 rounded-full shrink-0" style="background:${color}; box-shadow: 0 0 8px ${color}88"></span>`;
+}
+
+function renderOverlay(state) {
+  const ov = state.overlay || {};
+  const layout = ov.layout || 'simple';
+  const cfg = LAYOUT_SETTINGS[layout] || LAYOUT_SETTINGS.simple;
+  const opacity = ov.opacity ?? 88;
+  const uiScale = ov.uiScale ?? 100;
+  const textScale = ov.textScale ?? 100;
+  const locked = ov.locked !== false;
+
+  const root = $('overlayRoot');
+  const box = $('ovBox');
+  const header = $('ovHeader');
+  const list = $('ovItems');
+  const banner = $('ovUnlockedBanner');
+
+  root.style.transform = `scale(${(Number(uiScale) / 100).toFixed(2)})`;
+  box.style.opacity = (Number(opacity) / 100).toFixed(2);
+  box.classList.toggle('unlocked-ring', !locked);
+  banner.classList.toggle('hidden', locked);
+  header.classList.toggle('hidden', !cfg.header);
+
+  const compact = layout === 'minimal' || layout === 'stacked' || layout === 'hero';
+  box.style.minWidth = compact ? 'auto' : '230px';
+
+  const rawRows = Array.isArray(ov.rows) && ov.rows.length
+    ? ov.rows
+    : Object.keys(ROW_META).map((id, i) => ({ id, enabled: i < 6 }));
+  const enabled = rawRows
+    .filter(r => r.enabled && ROW_META[r.id])
+    .map(r => ({ id: r.id, ...ROW_META[r.id] }));
+
+  if (!enabled.length) {
+    list.className = 'py-4 px-3 text-center text-xs text-zinc-500';
+    list.innerHTML = 'All rows hidden';
+    return;
+  }
+
+  const sf = cfg.textSize ? Number(textScale) / 100 : 1;
+  const labelPx = Math.round(12 * sf);
+  const valPx = Math.round(16 * sf);
+  const vals = state.overlayValues || {};
+  const lastDelta = state.status?.isLive && state.status?.liveChests > 0
+    ? state.status.liveChests
+    : (state.records?.lastMatch?.total ?? 0);
+  $('ovLastDelta').innerText = `+${lastDelta}`;
+
+  const valFor = id => (vals[id] ?? 0).toLocaleString();
+  const lead = enabled[0], leadVal = valFor(lead.id);
+
+  if (layout === 'minimal') {
+    list.className = 'py-1 px-2 flex items-center justify-center gap-2.5';
+    list.innerHTML = `${renderIconBadge(lead.icon, lead.color, 'w-7 h-7')}<span class="text-xl font-extrabold text-white tabular-nums leading-none">${leadVal}</span><span class="text-sm font-extrabold text-amber-400 tabular-nums leading-none">+${lastDelta}</span>`;
+  } else if (layout === 'stacked') {
+    list.className = 'py-1.5 px-3 flex flex-col items-center justify-center gap-1';
+    list.innerHTML = `${renderIconBadge(lead.icon, lead.color, 'w-7 h-7')}<div class="flex items-baseline justify-center gap-1.5 leading-none mt-0.5"><span class="font-extrabold text-white tabular-nums" style="font-size:${Math.round(22 * sf)}px">${leadVal}</span><span class="font-extrabold text-amber-400 tabular-nums" style="font-size:${Math.round(13 * sf)}px">+${lastDelta}</span></div>`;
+  } else if (layout === 'hero') {
+    list.className = 'py-1.5 px-3 flex items-center justify-center gap-2.5';
+    list.innerHTML = `${renderIconBadge(lead.icon, lead.color, 'w-8 h-8')}<span class="text-2xl font-extrabold text-white tabular-nums tracking-tight leading-none">${leadVal}</span><span class="text-sm font-extrabold text-amber-400 tabular-nums leading-none">+${lastDelta}</span>`;
+  } else {
+    list.className = 'space-y-1.5';
+    list.innerHTML = enabled.slice(0, 6).map(item => `
+      <div class="flex items-center justify-between gap-3 px-2.5 py-1.5 rounded-lg bg-[#14181E] border-l-[3px]" style="border-left-color:${item.color}">
+        <div class="flex items-center gap-2 min-w-0">${renderIconBadge(item.icon, item.color, 'w-4 h-4')}<span class="text-zinc-300 font-medium truncate" style="font-size:${labelPx}px">${esc(item.label)}</span></div>
+        <span class="font-bold text-white tabular-nums shrink-0 leading-none" style="font-size:${valPx}px">${valFor(item.id)}</span>
+      </div>`).join('');
+  }
+}
+
+async function boot() {
+  try {
+    const res = await fetch('/api/state');
+    if (res.ok) renderOverlay(await res.json());
+  } catch (e) {}
+
+  const es = new EventSource('/api/events');
+  es.addEventListener('state', ev => {
+    try { renderOverlay(JSON.parse(ev.data)); } catch (e) {}
+  });
+}
+
+document.addEventListener('DOMContentLoaded', boot);
+</script>
+</body>
+</html>

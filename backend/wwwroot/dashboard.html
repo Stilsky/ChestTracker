@@ -1,0 +1,929 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>ChestTracker | My Stats</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap" rel="stylesheet">
+<style>
+html,body{margin:0;overflow-x:hidden}
+body{font-family:'Inter',-apple-system,BlinkMacSystemFont,sans-serif;background:#09090B;color:#F4F4F5}
+img{max-width:100%;max-height:100%;display:block}
+@keyframes treasureBob{0%,100%{transform:translateY(0) rotate(-1.5deg)}50%{transform:translateY(-5px) rotate(1.5deg)}}
+.treasure-bob{animation:treasureBob 3.2s ease-in-out infinite}
+@media (prefers-reduced-motion:reduce){.treasure-bob{animation:none}button:active{transform:none!important}}
+
+/* Rarity squares: fill and border share the same hue */
+.rarity-mythic-fill{background:#4A3A0C;border:1px solid #4A3A0C}
+.rarity-epic-fill{background:#3B2366;border:1px solid #3B2366}
+.rarity-rare-fill{background:#123D5C;border:1px solid #123D5C}
+
+/* Shared flat card styles */
+.card{background:#111114;border-radius:12px;overflow:hidden}
+.card-head{padding:16px 16px 10px;display:flex;align-items:center;justify-content:space-between;gap:8px}
+.card-title{font-size:14px;font-weight:700;color:#fff}
+.lbl{font-size:12px;font-weight:500;color:#A1A1AA}
+.th-row{background:#0D0D10}
+.scroll-table thead th{position:sticky;top:0;z-index:1;background:#0D0D10}
+.divide-zinc-800>:not([hidden])~:not([hidden]){border-color:#1A1A1E!important}
+button{transition:transform .1s,background-color .15s,color .15s,border-color .15s}
+button:active{transform:scale(.97)}
+:focus-visible{outline:2px solid #FBBF24;outline-offset:2px;border-radius:6px}
+::-webkit-scrollbar{width:6px;height:6px}::-webkit-scrollbar-track{background:#0B0B0E}
+::-webkit-scrollbar-thumb{background:#27272A;border-radius:9999px}
+</style>
+</head>
+<body class="min-h-screen antialiased selection:bg-amber-400/20 selection:text-amber-300">
+
+<div id="toastContainer" class="fixed bottom-5 right-5 z-50 flex flex-col gap-2 pointer-events-none" aria-live="polite"></div>
+
+<!-- Manual Chests Modal -->
+<div id="manualModal" class="fixed inset-0 z-50 hidden items-center justify-center bg-black/80 p-3" role="dialog" aria-modal="true" aria-label="Manual chests">
+  <div class="w-full max-w-sm rounded-xl bg-[#111114] p-4 space-y-3">
+    <div class="flex items-center justify-between">
+      <h3 class="text-sm font-bold text-white tracking-tight">Manual Chests</h3>
+      <button type="button" onclick="closeManualModal()" class="p-2 -m-2 rounded-lg text-zinc-400 hover:text-white hover:bg-zinc-800 cursor-pointer" aria-label="Close">
+        <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
+      </button>
+    </div>
+    <div class="flex items-center gap-1.5">
+      <div id="manualModalSubtotal" class="px-2.5 py-2 rounded-xl bg-amber-400/15 text-amber-300 font-bold text-xs tabular-nums shrink-0 select-none">+0</div>
+      <form onsubmit="handleCustomManualSubmit(event)" class="flex items-center gap-1.5 flex-1">
+        <input type="number" id="customManualInput" min="-1000000" max="1000000" placeholder="Amount" aria-label="Amount" class="w-full px-2.5 py-2 rounded-xl bg-zinc-950 text-sm text-white placeholder-zinc-500 focus:outline-none focus:ring-1 focus:ring-amber-400/60">
+        <button type="submit" class="px-3 py-2 rounded-xl bg-zinc-100 hover:bg-white text-zinc-950 font-semibold text-xs shrink-0 cursor-pointer">Add</button>
+      </form>
+    </div>
+    <div class="space-y-1 max-h-48 overflow-y-auto pr-0.5" id="manualEntriesList"></div>
+  </div>
+</div>
+
+<!-- Settings Modal -->
+<div id="settingsModal" class="fixed inset-0 z-50 hidden items-center justify-center bg-black/80 p-3" role="dialog" aria-modal="true" aria-label="Settings">
+  <div class="w-full max-w-lg rounded-xl bg-[#111114] border border-zinc-800 p-4 space-y-4">
+    <div class="flex items-center justify-between">
+      <h3 class="text-sm font-bold text-white tracking-tight">Settings</h3>
+      <button type="button" onclick="closeSettingsModal()" class="p-2 -m-2 rounded-lg text-zinc-400 hover:text-white hover:bg-zinc-800 cursor-pointer" aria-label="Close">
+        <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
+      </button>
+    </div>
+    <form onsubmit="saveSettings(event)" class="space-y-3">
+      <div>
+        <label for="settingsReplayDir" class="block text-xs font-semibold text-zinc-300 mb-1">Fortnite Replays Directory</label>
+        <input type="text" id="settingsReplayDir" placeholder="~/.local/share/com.epicgames.eglv2/.../Demos" class="w-full px-3 py-2 rounded-xl bg-zinc-950 border border-zinc-800 text-xs text-white placeholder-zinc-500 focus:outline-none focus:ring-1 focus:ring-amber-400/60 font-mono">
+        <p id="settingsReplayMeta" class="mt-1 text-[11px] text-zinc-400"></p>
+      </div>
+      <div id="settingsProfileWrap" class="hidden">
+        <label for="settingsProfile" class="block text-xs font-semibold text-zinc-300 mb-1">Active Profile</label>
+        <select id="settingsProfile" class="w-full px-3 py-2 rounded-xl bg-zinc-950 border border-zinc-800 text-xs text-white focus:outline-none focus:ring-1 focus:ring-amber-400/60"></select>
+      </div>
+      <div class="flex items-center justify-between pt-2 border-t border-zinc-800/80 gap-2">
+        <button type="button" onclick="triggerRescan()" class="px-3 py-2 rounded-xl bg-zinc-900 hover:bg-zinc-800 text-zinc-200 font-semibold text-xs cursor-pointer">Rescan Now</button>
+        <div class="flex items-center gap-2">
+          <button type="button" onclick="closeSettingsModal()" class="px-3 py-2 rounded-xl bg-zinc-900 hover:bg-zinc-800 text-zinc-400 font-semibold text-xs cursor-pointer">Cancel</button>
+          <button type="submit" class="px-3.5 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 text-zinc-950 font-bold text-xs cursor-pointer">Save</button>
+        </div>
+      </div>
+    </form>
+  </div>
+</div>
+
+<main class="max-w-6xl w-full mx-auto px-3 sm:px-5 py-6 space-y-4">
+
+  <!-- Live Status Bar -->
+  <div class="flex items-center justify-between gap-2 px-1 text-xs text-zinc-400">
+    <div class="flex items-center gap-2 min-w-0">
+      <span id="liveDot" class="w-2 h-2 rounded-full bg-zinc-600 shrink-0"></span>
+      <span id="liveStatusText" class="truncate">Connecting to local backend…</span>
+      <span id="scanProgressBadge" class="hidden px-2 py-0.5 rounded-md bg-amber-400/15 text-amber-300 text-[10px] font-bold tabular-nums"></span>
+    </div>
+    <div class="flex items-center gap-2 shrink-0">
+      <a href="/overlay" target="_blank" class="px-2.5 py-1 rounded-lg bg-[#111114] border border-zinc-800 hover:border-zinc-700 text-zinc-300 hover:text-white text-[11px] font-semibold">Open /overlay</a>
+      <button type="button" onclick="openSettingsModal()" class="px-2.5 py-1 rounded-lg bg-[#111114] border border-zinc-800 hover:border-zinc-700 text-zinc-300 hover:text-white text-[11px] font-semibold cursor-pointer">Settings</button>
+    </div>
+  </div>
+
+  <!-- 1. Hero -->
+  <section id="stats" class="card">
+    <div class="grid grid-cols-1 lg:grid-cols-12 divide-y lg:divide-y-0 lg:divide-x divide-zinc-800 items-stretch">
+      <div class="lg:col-span-6 p-4 sm:p-5 flex items-center">
+        <div class="flex items-center gap-4 w-full">
+          <div class="rarity-mythic-fill w-20 h-20 sm:w-24 sm:h-24 shrink-0 rounded-xl flex items-center justify-center">
+            <img src="https://chesttracker.xyz/assets/icon-open.png?v=9f9e493448" onerror="this.onerror=null;this.src=FALLBACK" alt="" class="w-10 h-10 sm:w-12 sm:h-12 object-contain">
+          </div>
+          <div class="min-w-0 flex-1">
+            <div class="lbl">Total Chests</div>
+            <div class="mt-1 flex items-baseline gap-3 flex-wrap">
+              <p id="statGlobal" class="text-4xl sm:text-5xl font-black tracking-tight text-white tabular-nums leading-none">0</p>
+              <span id="statMatches" class="text-xs sm:text-sm text-zinc-400">0 matches</span>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="lg:col-span-6 grid grid-cols-2 divide-x divide-zinc-800">
+        <div class="p-4 sm:p-5 flex items-center gap-3.5">
+          <div class="w-11 h-11 rounded-xl bg-zinc-950 flex items-center justify-center shrink-0">
+            <img src="https://chesttracker.xyz/assets/icon-open.png?v=9f9e493448" onerror="this.onerror=null;this.src=FALLBACK" alt="" class="w-6 h-6 object-contain">
+          </div>
+          <div class="min-w-0"><div class="lbl">Opened</div><div id="statOpened" class="text-2xl sm:text-3xl font-extrabold text-white tabular-nums mt-0.5 leading-tight">0</div></div>
+        </div>
+        <div class="p-4 sm:p-5 flex items-center gap-3.5">
+          <div class="w-11 h-11 rounded-xl bg-zinc-950 flex items-center justify-center shrink-0">
+            <img src="https://chesttracker.xyz/assets/icon-dest.png?v=4636b8b1ec" onerror="this.onerror=null;this.src=FALLBACK" alt="" class="w-6 h-6 object-contain">
+          </div>
+          <div class="min-w-0"><div class="lbl">Destroyed</div><div id="statDestroyed" class="text-2xl sm:text-3xl font-extrabold text-white tabular-nums mt-0.5 leading-tight">0</div></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 2. Records -->
+  <section id="records" class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+    <div class="card p-3.5 sm:p-4 flex flex-col justify-between">
+      <div class="lbl flex items-center justify-between"><span>Total</span>
+        <button type="button" onclick="openManualModal()" class="p-2 -m-2 rounded-md text-zinc-400 hover:text-amber-400 hover:bg-zinc-900 cursor-pointer" title="Edit manual chests" aria-label="Edit manual chests">
+          <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/></svg>
+        </button>
+      </div>
+      <div class="mt-2.5"><div id="recTotal" class="text-2xl font-black text-white tabular-nums leading-tight">0</div><div id="recTotalSub" class="text-xs text-zinc-400 mt-0.5">0 manual</div></div>
+    </div>
+    <div class="card !overflow-visible p-3.5 sm:p-4 flex flex-col justify-between">
+      <div class="lbl flex items-center justify-between"><span>Squad</span>
+        <div class="relative group flex items-center">
+          <button type="button" class="text-zinc-400 hover:text-sky-400 cursor-help p-2 -m-2" aria-label="About squad total">
+            <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/></svg>
+          </button>
+          <div class="pointer-events-none opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity absolute bottom-full right-0 mb-2 w-52 p-2.5 rounded-xl bg-zinc-950 text-[11px] font-normal normal-case tracking-normal leading-relaxed text-zinc-200 z-30">Counts only replays within 150m of you. Accurate, but not complete.</div>
+        </div>
+      </div>
+      <div class="mt-2.5"><div id="recSquad" class="text-2xl font-black text-sky-400 tabular-nums leading-tight">0</div><div id="recSquadSub" class="text-xs text-zinc-400 mt-0.5">+0 squad</div></div>
+    </div>
+    <div class="card p-3.5 sm:p-4 flex flex-col justify-between">
+      <div class="lbl">Session</div>
+      <div class="mt-2.5"><div id="recSession" class="text-2xl font-black text-white tabular-nums leading-tight">0</div><div id="recSessionSub" class="text-xs text-zinc-400 mt-0.5">0 matches</div></div>
+    </div>
+    <div class="card p-3.5 sm:p-4 flex flex-col justify-between">
+      <div class="lbl flex items-center justify-between"><span>Last Match</span><span id="recLastPlace" class="px-1.5 py-0.5 rounded-md bg-amber-400/15 text-amber-300 text-[10px] font-bold normal-case tracking-normal">-</span></div>
+      <div class="mt-2.5"><div id="recLastVal" class="text-2xl font-black text-white tabular-nums leading-tight">0</div><div id="recLastMode" class="text-xs text-zinc-400 mt-0.5">-</div></div>
+    </div>
+    <div class="card p-3.5 sm:p-4 flex flex-col justify-between">
+      <div class="lbl">Avg / Best</div>
+      <div class="mt-2.5"><div class="flex items-baseline gap-1.5 tabular-nums leading-tight"><span id="recAvg" class="text-2xl font-black text-white">0.0</span><span id="recBest" class="text-xs font-bold text-zinc-400">/ 0</span></div><div id="recAvgSub" class="text-xs text-zinc-400 mt-0.5">0 matches</div></div>
+    </div>
+    <div class="card p-3.5 sm:p-4 flex flex-col justify-between">
+      <div class="lbl">Treasures</div>
+      <div class="mt-2.5"><div class="flex items-baseline gap-1.5 tabular-nums leading-tight"><span id="recTreasures" class="text-2xl font-black text-amber-300">0</span><span id="recTeamTreasures" class="text-xs font-bold text-amber-300/80">+0</span></div><div id="recTreasureRate" class="text-xs text-zinc-400 mt-0.5">-</div></div>
+    </div>
+  </section>
+
+  <!-- 3. Chest Types -->
+  <section id="chestTypes" class="card">
+    <div class="card-head"><h2 class="card-title">Chest Types</h2><span class="text-xs text-zinc-400">Breakdown</span></div>
+    <div id="typesGrid" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-zinc-800"></div>
+  </section>
+
+  <!-- 4. Daily -->
+  <section id="dailyChests" class="card">
+    <div class="card-head"><h2 class="card-title">Daily Chests</h2><span class="text-xs text-zinc-400">Activity</span></div>
+    <div class="scroll-table overflow-auto max-h-[200px]">
+      <table class="w-full text-left border-collapse text-sm whitespace-nowrap">
+        <thead><tr class="th-row lbl">
+          <th class="py-2.5 px-4 font-bold">Day</th><th class="py-2.5 px-4 font-bold text-right">Opened</th><th class="py-2.5 px-4 font-bold text-right">Destroyed</th><th class="py-2.5 px-4 font-bold text-right">Total</th><th class="py-2.5 px-4 font-bold text-right">Matches</th>
+        </tr></thead>
+        <tbody id="dailyList" class="divide-y divide-zinc-800 tabular-nums"></tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- 5. Matches -->
+  <section id="matches" class="card">
+    <div class="card-head">
+      <div class="flex items-center gap-2">
+        <h2 class="card-title">Matches</h2>
+        <span id="matchBadgeCount" class="text-[11px] font-bold px-2 py-0.5 rounded-md bg-zinc-950 text-zinc-300 tabular-nums">0</span>
+      </div>
+      <span class="text-xs text-zinc-400">* party find</span>
+    </div>
+    <div id="matchTableWrap" class="scroll-table overflow-auto max-h-[380px]">
+      <table class="w-full text-left border-collapse text-sm whitespace-nowrap">
+        <thead><tr class="th-row lbl">
+          <th class="py-2.5 px-4 font-bold">When</th>
+          <th class="py-2.5 px-4 font-bold">Mode</th>
+          <th class="py-2.5 px-4 font-bold">Place</th>
+          <th class="py-2.5 px-4 font-bold text-right"><span class="inline-flex items-center justify-end gap-1.5"><img src="https://chesttracker.xyz/assets/icon-open.png?v=9f9e493448" onerror="this.onerror=null;this.src=FALLBACK" alt="" class="w-3.5 h-3.5 object-contain">Opened</span></th>
+          <th class="py-2.5 px-4 font-bold text-right"><span class="inline-flex items-center justify-end gap-1.5"><img src="https://chesttracker.xyz/assets/icon-dest.png?v=4636b8b1ec" onerror="this.onerror=null;this.src=FALLBACK" alt="" class="w-3.5 h-3.5 object-contain">Destroyed</span></th>
+          <th class="py-2.5 px-4 font-bold text-right">Total</th>
+          <th class="py-2.5 px-4 font-bold text-right">Kills</th>
+          <th class="py-2.5 px-4 font-bold text-right">Damage</th>
+          <th class="py-2.5 px-4 font-bold">Treasure</th>
+        </tr></thead>
+        <tbody id="matchBody" class="divide-y divide-zinc-800 tabular-nums"></tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- 5.5 Treasure Hour & Live Odds -->
+  <section id="treasureHour" aria-label="Treasure Hour" class="flex flex-col gap-4 lg:grid lg:grid-cols-2 lg:items-stretch">
+    <div class="contents lg:flex lg:flex-col lg:gap-4">
+
+      <div class="order-1">
+        <section aria-label="Next Treasure Hour" class="card">
+          <div class="flex items-center gap-4 p-4 sm:gap-5 sm:p-5">
+            <div class="rarity-mythic-fill w-24 h-24 sm:w-32 sm:h-32 shrink-0 overflow-hidden rounded-xl flex items-center justify-center">
+              <span class="treasure-bob block w-[82%] h-[82%]">
+                <img src="/assets/treasures/token.webp" onerror="this.onerror=null;this.src=FALLBACK" alt="Treasure Token" class="w-full h-full object-contain">
+              </span>
+            </div>
+            <div class="flex min-w-0 flex-1 flex-col items-start">
+              <span class="inline-flex h-6 w-fit shrink-0 items-center rounded-md px-2 bg-amber-400/15 text-amber-300"><span class="text-[10px] font-bold tracking-[0.06em] whitespace-nowrap uppercase">Next Treasure Hour</span></span>
+              <span id="thCountdownStatus" class="mt-2.5 lbl">Starts In</span>
+              <div id="thCountdown" dir="ltr" class="mt-1 font-black leading-[1.1] whitespace-nowrap text-3xl sm:text-[40px] text-white tabular-nums tracking-tight">-</div>
+              <span id="thNextSchedule" class="mt-1.5 text-xs sm:text-sm text-zinc-400">Loading schedule…</span>
+            </div>
+          </div>
+        </section>
+      </div>
+
+      <div class="relative order-3 lg:min-h-[260px] lg:flex-1">
+        <section class="card flex flex-col lg:absolute lg:inset-0">
+          <div class="card-head !items-start">
+            <div class="min-w-0 flex-1">
+              <h2 class="card-title">Treasure Hours</h2>
+              <p id="thTimezoneCaption" class="mt-1 text-xs leading-4 text-zinc-400">Every Treasure Hour so far and announced, in your timezone</p>
+            </div>
+          </div>
+          <ul id="treasureHoursList" class="max-h-[280px] min-h-0 flex-1 overflow-y-auto overscroll-contain divide-y divide-zinc-800 lg:max-h-none"></ul>
+        </section>
+      </div>
+    </div>
+
+    <div class="order-2 lg:h-full">
+      <section class="card flex flex-col lg:h-full">
+        <div class="card-head"><h2 class="card-title">Live Odds</h2><span class="text-xs text-zinc-400">Tap to mark found</span></div>
+        <ul id="liveOddsList" class="flex flex-1 flex-col divide-y divide-zinc-800"></ul>
+      </section>
+    </div>
+  </section>
+
+  <!-- 6. In-Game Overlay (exact customizer wired to live backend) -->
+  <section id="overlay" class="rounded-xl bg-[#111114] border border-zinc-800/80 overflow-hidden">
+    <div class="px-4 pt-3.5 pb-3 border-b border-zinc-800/80 flex items-center justify-between gap-2">
+      <h2 class="text-xs font-bold tracking-[0.06em] uppercase text-white">In-Game Overlay</h2>
+      <span class="text-xs text-zinc-400">Live customizer</span>
+    </div>
+    <div class="p-4 sm:p-5 grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+      <div class="lg:col-span-7 space-y-4">
+        <div>
+          <label class="block text-[11px] font-bold tracking-[0.06em] uppercase text-zinc-400 mb-2">Layout Preset</label>
+          <div id="layoutGrid" class="grid grid-cols-2 sm:grid-cols-4 gap-2"></div>
+        </div>
+        <div id="ovSlidersGrid" class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div id="ovOpacityCard" class="p-3.5 rounded-xl bg-zinc-950 border border-zinc-800/80">
+            <div class="flex items-center justify-between text-xs mb-2"><span class="font-semibold text-zinc-300">Opacity</span><span id="ovOpacityPct" class="font-bold text-amber-300 tabular-nums">88%</span></div>
+            <input type="range" id="ovOpacityRange" min="15" max="100" value="88" oninput="onOverlayControlChange()" class="w-full accent-amber-400 cursor-pointer">
+          </div>
+          <div id="ovTextCard" class="p-3.5 rounded-xl bg-zinc-950 border border-zinc-800/80">
+            <div class="flex items-center justify-between text-xs mb-2"><span class="font-semibold text-zinc-300">Label Text Size</span><span id="ovTextPct" class="font-bold text-amber-300 tabular-nums">100%</span></div>
+            <input type="range" id="ovTextRange" min="75" max="135" step="5" value="100" oninput="onOverlayControlChange()" class="w-full accent-amber-400 cursor-pointer">
+          </div>
+        </div>
+        <div id="ovRowsSection">
+          <label class="block text-[11px] font-bold tracking-[0.06em] uppercase text-zinc-400 mb-2">Rows & Order</label>
+          <div id="ovRows" class="rounded-xl bg-zinc-950 border border-zinc-800/80 divide-y divide-zinc-800/60 max-h-[340px] overflow-y-auto"></div>
+        </div>
+      </div>
+      <div class="lg:col-span-5 lg:sticky lg:top-6">
+        <div id="ovPreviewStage" class="rounded-2xl bg-zinc-950 border border-zinc-800/80 p-3.5 sm:p-4 flex flex-col justify-between min-h-[460px] w-full relative overflow-hidden transition-all duration-200">
+          <div class="flex items-center justify-between gap-2 mb-3">
+            <span class="text-[10px] font-bold tracking-[0.06em] uppercase text-zinc-400 bg-[#111114] px-2 py-1 rounded-md border border-zinc-800/80">Preview</span>
+            <span id="ovLayoutBadge" class="text-[10px] font-bold tracking-[0.06em] uppercase text-amber-300 bg-amber-400/15 px-2 py-1 rounded-md">simple</span>
+          </div>
+          <div class="flex-1 flex items-center justify-center w-full py-2">
+            <div id="ovPreviewBox" class="w-full rounded-2xl bg-[#111114] border border-zinc-800 p-2.5 sm:p-3 transition-all duration-200" style="opacity: 0.88;">
+              <div id="ovPreviewHeader" class="flex items-center justify-between pb-1.5 mb-2 px-0.5 border-b border-zinc-800/80">
+                <span class="text-[10px] font-bold tracking-[0.06em] uppercase text-zinc-400">Chest Tracker</span>
+                <span id="ovLastMatchHeader" class="text-xs font-extrabold text-amber-300 tabular-nums">+0</span>
+              </div>
+              <div id="ovPreviewItems" class="space-y-1.5"></div>
+            </div>
+          </div>
+          <div id="ovScaleBar" class="mt-3 pt-2.5 border-t border-zinc-800/80 flex items-center gap-2.5 bg-[#111114] px-3 py-2 rounded-xl border border-zinc-800/80">
+            <span class="text-[10px] font-bold tracking-[0.06em] uppercase text-zinc-400 shrink-0">UI Scale</span>
+            <input type="range" id="ovScaleRange" min="75" max="135" step="5" value="100" oninput="onOverlayControlChange()" class="w-full accent-amber-400 cursor-pointer">
+            <span id="ovScalePct" class="text-xs font-bold text-amber-300 tabular-nums w-10 text-right shrink-0">100%</span>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+</main>
+
+<script>
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+
+const FALLBACK = 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#FBBF24" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="9" width="18" height="11" rx="2"/><path d="M3 13h18M12 13v3M5 9a7 7 0 0 1 14 0"/></svg>');
+
+const ICONS = {
+  open:'https://chesttracker.xyz/assets/icon-open.png?v=9f9e493448',
+  dest:'https://chesttracker.xyz/assets/icon-dest.png?v=4636b8b1ec',
+  rare:'https://chesttracker.xyz/assets/icon-rare.png?v=3d25744ba1',
+  sprite:'https://chesttracker.xyz/assets/icon-sprite.png?v=27a6cfe91d',
+  jeweled:'https://chesttracker.xyz/assets/icon-jeweled.png?v=f6480ef6e9',
+  cursed:'https://chesttracker.xyz/assets/icon-cursed.png?v=18143a93e1',
+  liquid:'https://chesttracker.xyz/assets/icon-liquid.png?v=dcbfe7879d',
+  wanted:'https://chesttracker.xyz/assets/icon-wanted.png?v=e101ac34c2'
+};
+
+const ROW_META = {
+  global:  {label:'Global',        color:'#B5A4E8', icon:ICONS.open},
+  opened:  {label:'Opened',        color:'#E8C36A', icon:ICONS.open},
+  broken:  {label:'Destroyed',     color:'#E08A7E', icon:ICONS.dest},
+  rare:    {label:'Rare Chest',    color:'#22D3EE', icon:ICONS.rare},
+  sprite:  {label:'Sprite Chest',  color:'#A78BFA', icon:ICONS.sprite},
+  cursed:  {label:'Cursed Sprite', color:'#A3E635', icon:ICONS.cursed},
+  jeweled: {label:'Jeweled Sprite',color:'#F87171', icon:ICONS.jeweled},
+  liquid:  {label:'Liquid Gold',   color:'#F5C842', icon:ICONS.liquid},
+  buried:  {label:'Buried',        color:'#C4A484', icon:null},
+  wanted:  {label:'Wanted Poster', color:'#F472B6', icon:ICONS.wanted}
+};
+
+const LAYOUTS = ['simple','minimal','stacked','hero'];
+const LAYOUT_SETTINGS = {
+  simple:  {rows:true,  textSize:true,  opacity:true, header:true},
+  minimal: {rows:false, textSize:false, opacity:true, header:false},
+  stacked: {rows:false, textSize:true,  opacity:true, header:false},
+  hero:    {rows:false, textSize:false, opacity:true, header:false}
+};
+
+let appState = null;
+let currentLayout = 'simple';
+let overlayItems = Object.keys(ROW_META).map((id, i) => ({ id, ...ROW_META[id], enabled: i < 6 }));
+let overlaySaveTimer = null;
+
+function getRarityTheme(rc='') {
+  if (rc.includes('mythic')) return {textClass:'text-amber-300'};
+  if (rc.includes('epic'))   return {textClass:'text-purple-300'};
+  if (rc.includes('rare'))   return {textClass:'text-sky-300'};
+  return {textClass:'text-amber-300'};
+}
+
+/* ---------- Timezone / countdown helpers ---------- */
+function getTimezoneAbbr(date = new Date()) {
+  const d = date instanceof Date && !Number.isNaN(date.getTime()) ? date : new Date();
+  try {
+    const p = new Intl.DateTimeFormat(undefined,{timeZoneName:'short'}).formatToParts(d).find(x=>x.type==='timeZoneName');
+    if (p && p.value) return p.value;
+  } catch (e) {}
+  const m = -d.getTimezoneOffset(), s = m >= 0 ? '+' : '-', a = Math.abs(m), h = Math.floor(a/60), mm = a%60;
+  return mm === 0 ? `GMT${s}${h}` : `GMT${s}${h}:${String(mm).padStart(2,'0')}`;
+}
+function formatTreasureWindow(startIso, endIso) {
+  const start = new Date(startIso), end = new Date(endIso);
+  if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) return 'Schedule TBA';
+  const day = new Intl.DateTimeFormat(undefined,{weekday:'short',month:'short',day:'numeric'}).format(start);
+  const t1 = new Intl.DateTimeFormat(undefined,{hour:'numeric',minute:'2-digit'}).format(start);
+  const same = start.toDateString() === end.toDateString();
+  const t2 = new Intl.DateTimeFormat(undefined,{...(same?{}:{weekday:'short',day:'numeric'}),hour:'numeric',minute:'2-digit'}).format(end);
+  return `${day} · ${t1} to ${t2} ${getTimezoneAbbr(start)}`;
+}
+function formatCountdown(ms) {
+  const s = Math.max(0, Math.floor(ms/1000)), p = n => String(n).padStart(2,'0');
+  const d = Math.floor(s/86400), h = Math.floor(s%86400/3600), m = Math.floor(s%3600/60), x = s%60;
+  return d ? `${d}d ${p(h)}h ${p(m)}m ${p(x)}s` : `${p(h)}:${p(m)}:${p(x)}`;
+}
+
+function updateTreasureScheduleTimestamps() {
+  const hours = appState?.treasureHours || [];
+  const now = Date.now();
+  const valid = hours.filter(h => !Number.isNaN(new Date(h.startIso)) && !Number.isNaN(new Date(h.endIso)));
+  if (!valid.length) return;
+  const upcoming = valid.filter(h => new Date(h.endIso) > now).sort((a,b) => new Date(a.startIso) - new Date(b.startIso));
+  const next = upcoming[0] || valid[0];
+  const s = +new Date(next.startIso), e = +new Date(next.endIso), active = now >= s && now <= e;
+  const set = (id, v) => { const el = $(id); if (el) el.innerText = v; };
+  set('thCountdown', upcoming.length ? formatCountdown(active ? e - now : s - now) : '-');
+  set('thNextSchedule', formatTreasureWindow(next.startIso, next.endIso));
+  set('thCountdownStatus', active ? 'Ends In' : 'Starts In');
+  set('thTimezoneCaption', `Every Treasure Hour so far and announced (${getTimezoneAbbr()})`);
+  const txt = upcoming.length ? formatCountdown(active ? e - now : s - now) : '-';
+  document.querySelectorAll('[data-th-countdown]').forEach(el => el.innerText = txt);
+}
+
+function renderTreasureHours() {
+  const hours = appState?.treasureHours || [];
+  const list = $('treasureHoursList'), now = Date.now();
+  const badge = (cls, text) => `<span class="inline-flex h-6 shrink-0 items-center rounded-md px-2 text-[10px] font-bold ${cls}">${text}</span>`;
+  list.innerHTML = hours.map(en => {
+    const s = +new Date(en.startIso), e = +new Date(en.endIso), ok = !Number.isNaN(s) && !Number.isNaN(e);
+    const active = ok && now >= s && now <= e, upcoming = ok && now < s, ended = ok ? now > e : false;
+    return `
+      <li class="flex flex-col gap-2 px-4 py-3 ${ended ? 'opacity-50' : ''}">
+        <div class="flex items-center gap-2.5 flex-wrap">
+          <span class="flex min-h-5 min-w-0 flex-1 flex-wrap items-center gap-2 text-sm font-bold text-white">
+            ${en.special ? `<span class="inline-flex h-5 shrink-0 items-center rounded-md bg-amber-400 px-1.5 text-zinc-950 text-[10px] font-extrabold">Special</span>` : ''}
+            <span>${esc(formatTreasureWindow(en.startIso, en.endIso))}</span>
+          </span>
+          ${active ? badge('bg-emerald-400/15 text-emerald-300','Live Now') : ''}
+          ${upcoming && en.next ? badge('bg-amber-400/15 text-amber-300','Next') : ''}
+          ${ended ? badge('bg-zinc-800 text-zinc-400','Ended') : ''}
+        </div>
+        <div class="flex items-end justify-between gap-3 flex-wrap">
+          <div class="flex min-w-0 flex-1 flex-wrap gap-x-3 gap-y-1">
+            ${(en.buffs || []).map(b => `<span class="text-xs sm:text-[13px] text-zinc-400">${esc(b.label)} <span class="font-bold text-emerald-400 tabular-nums">${esc(b.mult)}</span></span>`).join('')}
+          </div>
+        </div>
+      </li>`;
+  }).join('');
+}
+
+/* ---------- Live odds ---------- */
+async function toggleLiveOddsItem(itemId) {
+  try {
+    await fetch('/api/odds/toggle', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id: itemId })
+    });
+  } catch (e) {
+    showToast('Failed to update treasure status');
+  }
+}
+
+function renderLiveOdds() {
+  const srcRows = appState?.liveOdds || [];
+  const rows = srcRows.map(row => {
+    const items = row.items || [];
+    const total = items.length, owned = items.filter(i => !i.infinite && i.owned).length, remaining = Math.max(0, total - owned);
+    const allOwned = total > 0 && !items.every(i => i.infinite) && remaining === 0;
+    let odds = row.baseOdds, buff = row.buffOdds || null;
+    if (total > 0 && !allOwned && owned > 0) {
+      const k = total / remaining;
+      odds = Math.max(1, Math.round(row.baseOdds * k));
+      if (row.buffOdds) buff = Math.max(1, Math.round(row.buffOdds * k));
+    }
+    const score = row.id === 'any-treasure' ? -1 : row.baseOdds;
+    return {row, items, total, allOwned, odds, buff, score};
+  }).sort((a,b) => b.score - a.score);
+
+  $('liveOddsList').innerHTML = rows.map(({row, items, total, allOwned, odds, buff}) => {
+    const icons = items.map(it => {
+      const check = it.infinite ? '' : `
+        <button type="button" onclick="toggleLiveOddsItem('${esc(it.id)}')" aria-pressed="${it.owned}" aria-label="Mark as found: ${esc(it.label)}" class="absolute -end-2.5 -top-2.5 z-[3] cursor-pointer p-1 focus:outline-none">
+          <span aria-hidden="true" class="flex items-center justify-center rounded-[28%] size-[18px] ${it.owned ? 'bg-emerald-400 text-zinc-950 ring-[1.5px] ring-emerald-400' : 'bg-zinc-900 text-transparent ring-[1.5px] ring-zinc-500 ring-inset hover:ring-zinc-200'}">
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round" class="size-[66%]"><path d="M20 6 9 17l-5-5"/></svg>
+          </span>
+        </button>`;
+      return `
+        <span class="relative max-w-12 min-w-[30px] flex-1">
+          <button type="button" ${it.infinite ? '' : `onclick="toggleLiveOddsItem('${esc(it.id)}')"`} aria-label="${esc(it.label)}" title="${esc(it.label)}" class="group block w-full rounded-lg hover:brightness-110 focus:outline-none ${it.infinite ? 'cursor-default' : 'cursor-pointer'} ${it.owned ? 'opacity-45 saturate-50' : ''}">
+            <div class="${row.rarityClass || 'rarity-rare-fill'} relative aspect-square w-full rounded-lg overflow-hidden">
+              <img src="${esc(it.img)}" onerror="this.onerror=null;this.src=FALLBACK" alt="" loading="lazy" class="w-full h-full object-contain ${it.padded ? 'p-1.5' : 'p-0.5'}">
+            </div>
+          </button>
+          ${check}
+        </span>`;
+    }).join('');
+
+    return `
+      <li class="flex flex-1 flex-wrap items-center justify-end gap-x-3 gap-y-2 px-4 py-3">
+        ${total > 0 ? `<div role="group" aria-label="${esc(row.name || row.id)}" class="flex min-w-0 flex-[1_0_166px] gap-1.5 max-sm:basis-full sm:gap-2">${icons}</div>` : ''}
+        ${row.name && total === 0 ? `<span class="min-w-0 flex-1 text-sm font-medium text-zinc-300">${esc(row.name)}</span>` : ''}
+        <span class="flex shrink-0 flex-col items-end max-sm:me-auto max-sm:items-start">
+          ${allOwned ? `<span class="text-sm font-bold text-emerald-400">Owned</span>`
+                     : `<span class="text-end text-sm sm:text-[16px] leading-6 font-bold text-white tabular-nums">1 in ${odds.toLocaleString()}</span>`}
+          ${!allOwned && buff ? `
+            <span class="flex items-center gap-1 text-xs sm:text-[13px] leading-[18px] font-bold text-emerald-400 tabular-nums">
+              <span dir="ltr" data-th-countdown>-</span>
+              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" class="size-3.5 shrink-0"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></svg>
+              <span>1 in ${buff.toLocaleString()}</span>
+            </span>` : ''}
+        </span>
+      </li>`;
+  }).join('');
+  updateTreasureScheduleTimestamps();
+}
+
+/* ---------- Chest types ---------- */
+function flatIcon(icon, color, cls) {
+  const dot = `<span class="w-3 h-3 rounded-full shrink-0" style="background:${color}"></span>`;
+  if (!icon) return dot;
+  return `<img src="${icon}" onerror="this.style.display='none';this.nextElementSibling.style.display='inline-block'" alt="" class="${cls} object-contain shrink-0">${dot.replace('w-3','hidden w-3')}`;
+}
+function renderChestTypes() {
+  const types = appState?.chestTypes || [];
+  $('typesGrid').innerHTML = types.map(t => `
+    <div class="flex items-center justify-between gap-3 px-4 py-3 hover:bg-zinc-900/40">
+      <div class="flex items-center gap-3 min-w-0">
+        <div class="w-10 h-10 rounded-lg bg-zinc-950 flex items-center justify-center shrink-0">${flatIcon(t.iconKey ? ICONS[t.iconKey] : null, t.color, 'w-6 h-6')}</div>
+        <span class="text-sm font-medium text-zinc-200 truncate">${esc(t.name)}</span>
+      </div>
+      <span class="text-base font-bold text-white tabular-nums shrink-0">${(t.count ?? 0).toLocaleString()}</span>
+    </div>`).join('');
+}
+
+/* ================= IN-GAME OVERLAY ================= */
+function renderIconBadge(iconUrl, color, sizeClass = 'w-5 h-5') {
+  if (iconUrl) {
+    return `<img src="${iconUrl}" onerror="this.style.display='none';this.nextElementSibling.style.display='inline-block'" alt="" class="${sizeClass} object-contain shrink-0"><span class="hidden w-2.5 h-2.5 rounded-full shrink-0" style="background:${color}; box-shadow: 0 0 8px ${color}88"></span>`;
+  }
+  return `<span class="w-2.5 h-2.5 rounded-full shrink-0" style="background:${color}; box-shadow: 0 0 8px ${color}88"></span>`;
+}
+function renderLayoutButtons() {
+  $('layoutGrid').innerHTML = LAYOUTS.map(mode => {
+    const active = mode === currentLayout;
+    return `<button type="button" onclick="selectLayout('${mode}')" class="w-full px-3 py-2 rounded-xl text-xs font-semibold capitalize transition cursor-pointer ${active ? 'bg-amber-400/15 text-amber-300 border border-amber-400/40 shadow-sm' : 'bg-zinc-950 text-zinc-400 border border-zinc-800 hover:text-zinc-200 hover:border-zinc-700'}">${mode}</button>`;
+  }).join('');
+}
+function selectLayout(mode) {
+  currentLayout = mode;
+  renderLayoutButtons();
+  syncLayoutSettingsVisibility();
+  updateOverlayPreview();
+  scheduleSaveOverlay();
+}
+function syncLayoutSettingsVisibility() {
+  const cfg = LAYOUT_SETTINGS[currentLayout] || LAYOUT_SETTINGS.simple;
+  $('ovRowsSection').classList.toggle('hidden', !cfg.rows);
+  $('ovTextCard').classList.toggle('hidden', !cfg.textSize);
+  $('ovOpacityCard').classList.toggle('hidden', !cfg.opacity);
+  $('ovPreviewHeader').classList.toggle('hidden', !cfg.header);
+  const visible = Number(Boolean(cfg.opacity)) + Number(Boolean(cfg.textSize));
+  const g = $('ovSlidersGrid');
+  g.classList.remove('sm:grid-cols-1','sm:grid-cols-2');
+  g.classList.add(visible > 1 ? 'sm:grid-cols-2' : 'sm:grid-cols-1');
+}
+function renderOverlayRows() {
+  $('ovRows').innerHTML = overlayItems.map((item, idx) => `
+    <div class="flex items-center justify-between px-3 py-2.5 hover:bg-zinc-900/40 transition">
+      <div class="flex items-center gap-2.5 min-w-0">
+        ${renderIconBadge(item.icon, item.color, 'w-5 h-5')}
+        <span class="text-xs font-semibold truncate ${item.enabled ? 'text-zinc-200' : 'text-zinc-500'}">${esc(item.label)}</span>
+      </div>
+      <div class="flex items-center gap-1 shrink-0">
+        <button type="button" onclick="moveOverlayRow(${idx}, -1)" ${idx === 0 ? 'disabled' : ''} class="p-1.5 rounded-lg bg-[#111114] border border-zinc-800 text-zinc-400 hover:text-white disabled:opacity-30 cursor-pointer" title="Move up" aria-label="Move up">
+          <svg class="w-3 h-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="m18 15-6-6-6 6"/></svg>
+        </button>
+        <button type="button" onclick="moveOverlayRow(${idx}, 1)" ${idx === overlayItems.length - 1 ? 'disabled' : ''} class="p-1.5 rounded-lg bg-[#111114] border border-zinc-800 text-zinc-400 hover:text-white disabled:opacity-30 cursor-pointer" title="Move down" aria-label="Move down">
+          <svg class="w-3 h-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="m6 9 6 6 6-6"/></svg>
+        </button>
+        <button type="button" onclick="toggleOverlayRow(${idx})" class="ml-1 px-2.5 py-1 rounded-lg text-[11px] font-bold transition cursor-pointer ${item.enabled ? 'bg-emerald-400/15 text-emerald-300' : 'bg-[#111114] text-zinc-500 border border-zinc-800 hover:text-zinc-300'}">${item.enabled ? 'Visible' : 'Hidden'}</button>
+      </div>
+    </div>`).join('');
+}
+function moveOverlayRow(i, dir) {
+  const t = i + dir; if (t < 0 || t >= overlayItems.length) return;
+  [overlayItems[i], overlayItems[t]] = [overlayItems[t], overlayItems[i]];
+  renderOverlayRows(); updateOverlayPreview(); scheduleSaveOverlay();
+}
+function toggleOverlayRow(i) {
+  overlayItems[i].enabled = !overlayItems[i].enabled;
+  renderOverlayRows(); updateOverlayPreview(); scheduleSaveOverlay();
+}
+function onOverlayControlChange() {
+  updateOverlayPreview();
+  scheduleSaveOverlay();
+}
+function scheduleSaveOverlay() {
+  clearTimeout(overlaySaveTimer);
+  overlaySaveTimer = setTimeout(async () => {
+    try {
+      await fetch('/api/overlay', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          layout: currentLayout,
+          opacity: parseInt($('ovOpacityRange').value, 10),
+          textScale: parseInt($('ovTextRange').value, 10),
+          uiScale: parseInt($('ovScaleRange').value, 10),
+          rows: overlayItems.map(r => ({ id: r.id, enabled: r.enabled }))
+        })
+      });
+    } catch (e) {}
+  }, 120);
+}
+function syncOverlayControlsFromState(ov) {
+  if (!ov) return;
+  currentLayout = ov.layout || 'simple';
+  $('ovOpacityRange').value = ov.opacity ?? 88;
+  $('ovTextRange').value = ov.textScale ?? 100;
+  $('ovScaleRange').value = ov.uiScale ?? 100;
+  if (Array.isArray(ov.rows) && ov.rows.length) {
+    overlayItems = ov.rows
+      .filter(r => ROW_META[r.id])
+      .map(r => ({ id: r.id, ...ROW_META[r.id], enabled: !!r.enabled }));
+  }
+  renderLayoutButtons();
+  syncLayoutSettingsVisibility();
+  renderOverlayRows();
+}
+function updateOverlayPreview() {
+  const cfg = LAYOUT_SETTINGS[currentLayout] || LAYOUT_SETTINGS.simple;
+  const opacity = $('ovOpacityRange').value, uiScale = $('ovScaleRange').value, textScale = $('ovTextRange').value;
+  $('ovOpacityPct').innerText = `${opacity}%`;
+  $('ovScalePct').innerText = `${uiScale}%`;
+  $('ovTextPct').innerText = `${textScale}%`;
+  $('ovLayoutBadge').innerText = currentLayout;
+  const box = $('ovPreviewBox'), stage = $('ovPreviewStage');
+  box.style.opacity = (Number(opacity)/100).toFixed(2);
+  box.style.transform = `scale(${(Number(uiScale)/100).toFixed(2)})`;
+  box.style.transformOrigin = 'center center';
+  const compact = currentLayout === 'minimal' || currentLayout === 'stacked' || currentLayout === 'hero';
+  stage.classList.toggle('min-h-[460px]', !compact);
+  stage.classList.toggle('min-h-[300px]', compact);
+  box.classList.toggle('w-full', !compact);
+  box.classList.toggle('w-fit', compact);
+  box.classList.toggle('max-w-full', compact);
+
+  const list = $('ovPreviewItems'), enabled = overlayItems.filter(i => i.enabled);
+  if (!enabled.length) {
+    list.className = 'py-6 px-3 text-center text-xs text-zinc-500';
+    list.innerHTML = 'All rows hidden';
+    return;
+  }
+  const sf = cfg.textSize ? Number(textScale)/100 : 1;
+  const labelPx = Math.round(12*sf), valPx = Math.round(16*sf);
+  const ovVals = appState?.overlayValues || {};
+  const totalVal = (appState?.hero?.totalChests ?? 0).toLocaleString();
+  const lastDelta = appState?.status?.isLive && appState?.status?.liveChests > 0
+    ? appState.status.liveChests
+    : (appState?.records?.lastMatch?.total ?? 0);
+  const lm = $('ovLastMatchHeader');
+  if (lm) lm.innerText = `+${lastDelta}`;
+
+  const valFor = id => (ovVals[id] ?? 0).toLocaleString();
+  const lead = enabled[0], leadVal = valFor(lead.id);
+  if (currentLayout === 'minimal') {
+    list.className = 'py-1 px-2 flex items-center justify-center gap-2.5';
+    list.innerHTML = `${renderIconBadge(lead.icon, lead.color, 'w-7 h-7')}<span class="text-xl font-extrabold text-white tabular-nums leading-none">${leadVal}</span><span class="text-sm font-extrabold text-amber-400 tabular-nums leading-none">+${lastDelta}</span>`;
+  } else if (currentLayout === 'stacked') {
+    list.className = 'py-1.5 px-3 flex flex-col items-center justify-center gap-1';
+    list.innerHTML = `${renderIconBadge(lead.icon, lead.color, 'w-7 h-7')}<div class="flex items-baseline justify-center gap-1.5 leading-none mt-0.5"><span class="font-extrabold text-white tabular-nums" style="font-size:${Math.round(22*sf)}px">${leadVal}</span><span class="font-extrabold text-amber-400 tabular-nums" style="font-size:${Math.round(13*sf)}px">+${lastDelta}</span></div>`;
+  } else if (currentLayout === 'hero') {
+    list.className = 'py-1.5 px-3 flex items-center justify-center gap-2.5';
+    list.innerHTML = `${renderIconBadge(lead.icon, lead.color, 'w-8 h-8')}<span class="text-2xl font-extrabold text-white tabular-nums tracking-tight leading-none">${leadVal}</span><span class="text-sm font-extrabold text-amber-400 tabular-nums leading-none">+${lastDelta}</span>`;
+  } else {
+    list.className = 'space-y-1.5';
+    list.innerHTML = enabled.slice(0, 6).map(item => `
+      <div class="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-[#14181E] border-l-[3px]" style="border-left-color:${item.color}">
+        <div class="flex items-center gap-2 min-w-0">${renderIconBadge(item.icon, item.color, 'w-4 h-4')}<span class="text-zinc-300 font-medium truncate" style="font-size:${labelPx}px">${esc(item.label)}</span></div>
+        <span class="font-bold text-white tabular-nums shrink-0 leading-none" style="font-size:${valPx}px">${valFor(item.id)}</span>
+      </div>`).join('');
+  }
+}
+
+/* ---------- Manual chests ---------- */
+function openManualModal() {
+  const m = $('manualModal'); m.classList.remove('hidden'); m.classList.add('flex');
+  renderManualEntries(); setTimeout(() => $('customManualInput').focus(), 0);
+}
+function closeManualModal() { const m = $('manualModal'); m.classList.add('hidden'); m.classList.remove('flex'); }
+
+async function handleCustomManualSubmit(e) {
+  e.preventDefault();
+  const inp = $('customManualInput'), v = parseInt(inp.value, 10);
+  if (!v || v === 0) { showToast('Enter a non-zero number'); return; }
+  inp.value = '';
+  try {
+    const res = await fetch('/api/manual', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ amount: v })
+    });
+    if (res.ok) {
+      applyState(await res.json());
+      showToast(`Added ${v > 0 ? '+' : ''}${v.toLocaleString()} manual chests`);
+    }
+  } catch (err) {
+    showToast('Failed to add manual chests');
+  }
+}
+
+async function removeManualEntry(id) {
+  try {
+    const res = await fetch(`/api/manual/${encodeURIComponent(id)}`, { method: 'DELETE' });
+    if (res.ok) {
+      applyState(await res.json());
+      showToast('Removed manual chest entry');
+    }
+  } catch (err) {
+    showToast('Failed to remove manual entry');
+  }
+}
+
+function renderManualEntries() {
+  const entries = appState?.manualEntries || [];
+  const sum = appState?.hero?.manualChests ?? 0;
+  const list = $('manualEntriesList');
+  $('manualModalSubtotal').innerText = `${sum >= 0 ? '+' : ''}${sum.toLocaleString()}`;
+  if (!entries.length) {
+    list.innerHTML = `<div class="py-4 text-center text-xs text-zinc-400 rounded-xl border-zinc-800">No manual chests yet</div>`;
+    return;
+  }
+  list.innerHTML = entries.map(e => `
+    <div class="flex items-center justify-between px-2.5 py-1.5 rounded-xl bg-zinc-950">
+      <span class="text-sm font-bold text-white tabular-nums">${e.chests >= 0 ? '+' : ''}${e.chests.toLocaleString()}</span>
+      <button type="button" onclick="removeManualEntry('${esc(e.id)}')" class="p-2 -m-1 rounded-lg text-zinc-400 hover:text-rose-400 hover:bg-rose-500/10 cursor-pointer" title="Remove" aria-label="Remove">
+        <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
+      </button>
+    </div>`).join('');
+}
+
+/* ---------- Settings Modal ---------- */
+function openSettingsModal() {
+  const st = appState?.status;
+  if (st) {
+    $('settingsReplayDir').value = st.replayDir || '';
+    $('settingsReplayMeta').innerText = `Source: ${st.replayDirSource} · ${st.replayDirExists ? 'Directory found' : 'Waiting for directory to be created'} · ${st.watcherActive ? 'inotify + polling active' : 'polling active'}`;
+    const profiles = st.profiles || [];
+    if (profiles.length > 1) {
+      $('settingsProfileWrap').classList.remove('hidden');
+      $('settingsProfile').innerHTML = profiles.map(p =>
+        `<option value="${esc(p.key)}" ${st.profile?.key === p.key ? 'selected' : ''}>${esc(p.name)} (${p.matches} matches, ${p.chests} chests)</option>`
+      ).join('');
+    } else {
+      $('settingsProfileWrap').classList.add('hidden');
+    }
+  }
+  const m = $('settingsModal'); m.classList.remove('hidden'); m.classList.add('flex');
+}
+function closeSettingsModal() { const m = $('settingsModal'); m.classList.add('hidden'); m.classList.remove('flex'); }
+
+async function saveSettings(e) {
+  e.preventDefault();
+  const payload = { replayDir: $('settingsReplayDir').value.trim() };
+  if (!$('settingsProfileWrap').classList.contains('hidden')) {
+    payload.profile = $('settingsProfile').value;
+  }
+  try {
+    const res = await fetch('/api/settings', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    });
+    if (res.ok) {
+      applyState(await res.json());
+      closeSettingsModal();
+      showToast('Settings saved');
+    }
+  } catch (err) {
+    showToast('Failed to save settings');
+  }
+}
+
+async function triggerRescan() {
+  try {
+    await fetch('/api/rescan', { method: 'POST' });
+    showToast('Scanning replay directory…');
+  } catch (e) {}
+}
+
+function showToast(msg) {
+  const c = $('toastContainer'), el = document.createElement('div');
+  el.className = 'px-4 py-2.5 rounded-xl bg-zinc-900 border border-zinc-700 text-xs font-medium text-zinc-100 transition-all duration-300 transform translate-y-2 opacity-0';
+  el.innerText = msg; c.appendChild(el);
+  requestAnimationFrame(() => el.classList.remove('translate-y-2', 'opacity-0'));
+  setTimeout(() => { el.classList.add('opacity-0', 'translate-y-2'); setTimeout(() => el.remove(), 300); }, 2400);
+}
+
+/* ---------- Render full live state ---------- */
+function applyState(state, syncOverlayInputs = false) {
+  appState = state;
+  const h = state.hero || {};
+  const r = state.records || {};
+  const st = state.status || {};
+
+  // Status bar
+  const dot = $('liveDot');
+  dot.className = `w-2 h-2 rounded-full shrink-0 ${st.isLive ? 'bg-amber-400 animate-pulse' : (st.replayDirExists ? 'bg-emerald-400' : 'bg-zinc-500')}`;
+  $('liveStatusText').innerText = st.isLive
+    ? `Match in progress${st.liveChests > 0 ? ` (+${st.liveChests} chests)` : ''} · Watching ${st.replayDir}`
+    : (st.replayDirExists ? `Watching ${st.replayDir}` : `Waiting for replay folder: ${st.replayDir}`);
+  const prog = $('scanProgressBadge');
+  if (st.isScanning && st.scanTotal > 0) {
+    prog.classList.remove('hidden');
+    prog.innerText = `Parsing ${st.scanDone}/${st.scanTotal}`;
+  } else {
+    prog.classList.add('hidden');
+  }
+
+  // Hero
+  $('statGlobal').innerText = (h.totalChests ?? 0).toLocaleString();
+  $('statMatches').innerText = `${(h.matchesCount ?? 0).toLocaleString()} ${h.matchesCount === 1 ? 'match' : 'matches'}`;
+  $('statOpened').innerText = (h.opened ?? 0).toLocaleString();
+  $('statDestroyed').innerText = (h.destroyed ?? 0).toLocaleString();
+
+  // Records
+  $('recTotal').innerText = (h.totalChests ?? 0).toLocaleString();
+  $('recTotalSub').innerText = `${(h.manualChests ?? 0).toLocaleString()} manual`;
+  $('recSquad').innerText = (h.squadChests ?? 0).toLocaleString();
+  $('recSquadSub').innerText = `+${(h.teamChests ?? 0).toLocaleString()} squad`;
+  $('recSession').innerText = (r.sessionChests ?? 0).toLocaleString();
+  $('recSessionSub').innerText = `${r.sessionMatches ?? 0} ${r.sessionMatches === 1 ? 'match' : 'matches'}`;
+  $('recLastPlace').innerText = r.lastMatch?.placeOrdinal || '-';
+  $('recLastVal').innerText = (r.lastMatch?.total ?? 0).toLocaleString();
+  $('recLastMode').innerText = r.lastMatch?.mode || 'No matches yet';
+  $('recAvg').innerText = Number(r.avgPerMatch ?? 0).toFixed(1);
+  $('recBest').innerText = `/ ${(r.bestMatch ?? 0).toLocaleString()}`;
+  $('recAvgSub').innerText = `${(h.matchesCount ?? 0).toLocaleString()} ${h.matchesCount === 1 ? 'match' : 'matches'}`;
+  $('recTreasures').innerText = (r.treasuresCount ?? 0).toLocaleString();
+  $('recTeamTreasures').innerText = `+${(r.teamTreasuresCount ?? 0).toLocaleString()}`;
+  $('recTreasureRate').innerText = r.chestsPerTreasure > 0 ? `1 per ${r.chestsPerTreasure.toLocaleString()} chests` : 'No treasures yet';
+
+  // Chest types
+  renderChestTypes();
+
+  // Daily
+  const daily = state.daily || [];
+  $('dailyList').innerHTML = daily.length
+    ? daily.map(d => `
+      <tr>
+        <td class="py-2.5 px-4 ${d.isToday ? 'font-bold text-amber-300' : 'text-zinc-300'}">${esc(d.label)}</td>
+        <td class="py-2.5 px-4 text-right ${d.isToday ? 'text-zinc-200' : 'text-zinc-300'}">${d.opened.toLocaleString()}</td>
+        <td class="py-2.5 px-4 text-right ${d.isToday ? 'text-zinc-300' : 'text-zinc-400'}">${d.destroyed.toLocaleString()}</td>
+        <td class="py-2.5 px-4 text-right ${d.isToday ? 'font-bold text-white' : 'font-semibold text-zinc-100'}">${d.total.toLocaleString()}</td>
+        <td class="py-2.5 px-4 text-right text-zinc-400">${d.matches.toLocaleString()}</td>
+      </tr>`).join('')
+    : `<tr><td colspan="5" class="py-6 px-4 text-center text-xs text-zinc-500">No parsed matches yet. Play a Battle Royale match with Replays enabled.</td></tr>`;
+
+  // Matches
+  const matches = state.matches || [];
+  $('matchBadgeCount').textContent = matches.length;
+  $('matchBody').innerHTML = matches.length
+    ? matches.map(m => {
+      const items = m.foundItems || [];
+      const treasures = items.length
+        ? `<div class="flex flex-col gap-1">${items.map(it => `<span class="text-[10px] font-bold leading-tight ${getRarityTheme(it.rarityClass).textClass}">${esc(it.name)}${it.partyFound ? '*' : ''}</span>`).join('')}</div>`
+        : `<span class="text-zinc-400">-</span>`;
+      const dmg = m.damage != null ? Number(m.damage).toLocaleString() : '-';
+      return `
+        <tr class="hover:bg-zinc-900/40">
+          <td class="py-3 px-4 text-zinc-400" title="${esc(m.whenIso)}">${esc(m.when)}</td>
+          <td class="py-3 px-4 font-semibold text-zinc-200">${esc(m.mode)}</td>
+          <td class="py-3 px-4"><span class="px-2 py-0.5 rounded-md text-xs font-bold ${m.place === '#1' ? 'bg-amber-400/15 text-amber-300' : 'bg-zinc-950 text-zinc-300'}">${esc(m.place)}</span></td>
+          <td class="py-3 px-4 text-right text-zinc-200">${m.opened}</td>
+          <td class="py-3 px-4 text-right text-zinc-400">${m.destroyed}</td>
+          <td class="py-3 px-4 text-right font-bold text-white">${m.total}</td>
+          <td class="py-3 px-4 text-right text-zinc-300">${m.kills}</td>
+          <td class="py-3 px-4 text-right text-zinc-400">${dmg}</td>
+          <td class="py-3 px-4">${treasures}</td>
+        </tr>`;
+    }).join('')
+    : `<tr><td colspan="9" class="py-8 px-4 text-center text-xs text-zinc-500">Waiting for .replay files in ${esc(st.replayDir || 'Demos')}</td></tr>`;
+
+  renderTreasureHours();
+  renderLiveOdds();
+  renderManualEntries();
+  if (syncOverlayInputs) {
+    syncOverlayControlsFromState(state.overlay);
+  }
+  updateOverlayPreview();
+}
+
+function connectSse() {
+  const es = new EventSource('/api/events');
+  let first = true;
+  es.addEventListener('state', ev => {
+    try {
+      const parsed = JSON.parse(ev.data);
+      applyState(parsed, first);
+      first = false;
+    } catch (e) {}
+  });
+  es.onerror = () => {
+    $('liveDot').className = 'w-2 h-2 rounded-full bg-rose-500 shrink-0';
+    $('liveStatusText').innerText = 'Reconnecting to local backend…';
+  };
+}
+
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape') { closeManualModal(); closeSettingsModal(); }
+});
+$('manualModal').addEventListener('click', e => { if (e.target === e.currentTarget) closeManualModal(); });
+$('settingsModal').addEventListener('click', e => { if (e.target === e.currentTarget) closeSettingsModal(); });
+
+document.addEventListener('DOMContentLoaded', async () => {
+  renderLayoutButtons();
+  syncLayoutSettingsVisibility();
+  renderOverlayRows();
+  setInterval(updateTreasureScheduleTimestamps, 1000);
+
+  try {
+    const res = await fetch('/api/state');
+    if (res.ok) {
+      applyState(await res.json(), true);
+    }
+  } catch (e) {}
+
+  connectSse();
+
+  if (new URLSearchParams(window.location.search).get('settings') === '1') {
+    openSettingsModal();
+  }
+});
+</script>
+</body>
+</html>

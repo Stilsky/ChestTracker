@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=ChestTracker
+Comment=Fortnite Replay Chest Counter & In-Game Overlay for Linux
+Exec=chesttracker-shell
+Icon=chesttracker
+Categories=Game;Utility;
+Terminal=false
+StartupNotify=false
