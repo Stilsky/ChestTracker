@@ -378,18 +378,14 @@ public static class StatsMapper
             })
             .ToList();
 
-        var outfitBase = oddsByKind.GetValueOrDefault(TreasureCatalog.GoldOutfit, 1562500);
-        var pirateBase = oddsByKind.GetValueOrDefault(TreasureCatalog.PirateShop, 137500);
-        var carBase = oddsByKind.GetValueOrDefault(TreasureCatalog.VehicleDecal, 7813);
-        var pickaxeBase = oddsByKind.GetValueOrDefault(TreasureCatalog.PickaxeOrBackBling, 568);
-        var jamBase = oddsByKind.GetValueOrDefault(TreasureCatalog.JamTrack, 391);
-        var loadingBase = oddsByKind.GetValueOrDefault(TreasureCatalog.LoadingScreen, 272);
-        var gizmoBase = oddsByKind.GetValueOrDefault(TreasureCatalog.Gizmo, 127);
-
-        // Combined "Any Treasure" odds
-        double sumP = 0;
-        foreach (var o in TreasureCatalog.Odds) sumP += 1.0 / o.OneIn;
-        var anyBase = sumP > 0 ? Math.Max(1, (int)Math.Round(1.0 / sumP)) : 21;
+        var outfitBase = 156250;
+        var pirateBase = 137500;
+        var carBase = 1563;
+        var pickaxeBase = 568;
+        var jamBase = 78;
+        var loadingBase = 54;
+        var gizmoBase = 127;
+        var anyBase = 21;
 
         var pirate = TreasureCatalog.PirateShopAccess;
         return new List<object>

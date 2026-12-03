@@ -50,7 +50,7 @@ button:active{transform:scale(.97)}
       </button>
     </div>
     <div class="flex items-center gap-1.5">
-      <div id="manualModalSubtotal" class="px-2.5 py-2 rounded-xl bg-amber-400/15 text-amber-300 font-bold text-xs tabular-nums shrink-0 select-none">+0</div>
+      <div id="manualModalSubtotal" class="px-2.5 py-2 rounded-xl bg-amber-400/15  text-amber-300 font-bold text-xs tabular-nums shrink-0 select-none">+0</div>
       <form onsubmit="handleCustomManualSubmit(event)" class="flex items-center gap-1.5 flex-1">
         <input type="number" id="customManualInput" min="-1000000" max="1000000" placeholder="Amount" aria-label="Amount" class="w-full px-2.5 py-2 rounded-xl bg-zinc-950 text-sm text-white placeholder-zinc-500 focus:outline-none focus:ring-1 focus:ring-amber-400/60">
         <button type="submit" class="px-3 py-2 rounded-xl bg-zinc-100 hover:bg-white text-zinc-950 font-semibold text-xs shrink-0 cursor-pointer">Add</button>
@@ -61,6 +61,9 @@ button:active{transform:scale(.97)}
 </div>
 
 <main class="max-w-6xl w-full mx-auto px-3 sm:px-5 py-6 space-y-4">
+
+  <!-- 0. Replay folder -->
+  <input type="text" id="watchDirInput" aria-label="Replay folder" spellcheck="false" autocomplete="off" placeholder="~/.local/share/com.epicgames.eglv2/compat/compatdata/Fortnite/pfx/drive_c/users/steamuser/AppData/Local/FortniteGame/Saved/Demos" class="w-full px-4 py-3.5 rounded-xl bg-[#111114] text-sm text-white placeholder-zinc-500 focus:outline-none focus:ring-1 focus:ring-amber-400/60">
 
   <!-- 1. Hero -->
   <section id="stats" class="card">
@@ -197,7 +200,7 @@ button:active{transform:scale(.97)}
               <span class="inline-flex h-6 w-fit shrink-0 items-center rounded-md px-2 bg-amber-400/15 text-amber-300"><span class="text-[10px] font-bold tracking-[0.06em] whitespace-nowrap uppercase">Next Treasure Hour</span></span>
               <span id="thCountdownStatus" class="mt-2.5 lbl">Starts In</span>
               <div id="thCountdown" dir="ltr" class="mt-1 font-black leading-[1.1] whitespace-nowrap text-3xl sm:text-[40px] text-white tabular-nums tracking-tight">-</div>
-              <span id="thNextSchedule" class="mt-1.5 text-xs sm:text-sm text-zinc-400">Loading schedule…</span>
+              <span id="thNextSchedule" class="mt-1.5 text-xs sm:text-sm text-zinc-400">Sat, Dec 5 · 7:20 to 9:20 PM GMT+3</span>
             </div>
           </div>
         </section>
@@ -224,11 +227,14 @@ button:active{transform:scale(.97)}
     </div>
   </section>
 
-  <!-- 6. In-Game Overlay (exact customizer wired to live backend) -->
+  <!-- 6. In-Game Overlay (design unchanged) -->
   <section id="overlay" class="rounded-xl bg-[#111114] border border-zinc-800/80 overflow-hidden">
     <div class="px-4 pt-3.5 pb-3 border-b border-zinc-800/80 flex items-center justify-between gap-2">
       <h2 class="text-xs font-bold tracking-[0.06em] uppercase text-white">In-Game Overlay</h2>
-      <span class="text-xs text-zinc-400">Live customizer</span>
+      <div class="flex items-center gap-2">
+        <button type="button" id="ovLockBtn" onclick="toggleOverlayLock()" aria-pressed="true" class="px-3 py-1.5 rounded-lg bg-amber-400 hover:bg-amber-300 text-zinc-950 font-semibold text-xs cursor-pointer">Unlock overlay</button>
+        <button type="button" id="ovHideBtn" onclick="toggleOverlayHide()" aria-pressed="false" class="px-3 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-100 font-semibold text-xs cursor-pointer">Hide overlay</button>
+      </div>
     </div>
     <div class="p-4 sm:p-5 grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
       <div class="lg:col-span-7 space-y-4">
@@ -319,6 +325,7 @@ const LAYOUT_SETTINGS = {
 let appState = null;
 let currentLayout = 'simple';
 let overlayItems = Object.keys(ROW_META).map((id, i) => ({ id, ...ROW_META[id], enabled: i < 6 }));
+const overlayState = { locked: true, hidden: false };
 let overlaySaveTimer = null;
 
 function getRarityTheme(rc='') {
@@ -373,7 +380,7 @@ function updateTreasureScheduleTimestamps() {
 function renderTreasureHours() {
   const hours = appState?.treasureHours || [];
   const list = $('treasureHoursList'), now = Date.now();
-  const badge = (cls, text) => `<span class="inline-flex h-6 shrink-0 items-center rounded-md px-2 text-[10px] font-bold ${cls}">${text}</span>`;
+  const badge = (cls, text) => `<span class="inline-flex h-6 shrink-0 items-center rounded-md px-2 text-[10px] font-bold  ${cls}">${text}</span>`;
   list.innerHTML = hours.map(en => {
     const s = +new Date(en.startIso), e = +new Date(en.endIso), ok = !Number.isNaN(s) && !Number.isNaN(e);
     const active = ok && now >= s && now <= e, upcoming = ok && now < s, ended = ok ? now > e : false;
@@ -381,7 +388,7 @@ function renderTreasureHours() {
       <li class="flex flex-col gap-2 px-4 py-3 ${ended ? 'opacity-50' : ''}">
         <div class="flex items-center gap-2.5 flex-wrap">
           <span class="flex min-h-5 min-w-0 flex-1 flex-wrap items-center gap-2 text-sm font-bold text-white">
-            ${en.special ? `<span class="inline-flex h-5 shrink-0 items-center rounded-md bg-amber-400 px-1.5 text-zinc-950 text-[10px] font-extrabold">Special</span>` : ''}
+            ${en.special ? `<span class="inline-flex h-5 shrink-0 items-center rounded-md bg-amber-400 px-1.5 text-zinc-950 text-[10px] font-extrabold ">Special</span>` : ''}
             <span>${esc(formatTreasureWindow(en.startIso, en.endIso))}</span>
           </span>
           ${active ? badge('bg-emerald-400/15 text-emerald-300','Live Now') : ''}
@@ -418,7 +425,8 @@ function renderLiveOdds() {
     const allOwned = total > 0 && !items.every(i => i.infinite) && remaining === 0;
     let odds = row.baseOdds, buff = row.buffOdds || null;
     if (total > 0 && !allOwned && owned > 0) {
-      const k = total / remaining;
+      // Checking owned items decreases the denominator (increases odds for remaining items)
+      const k = remaining / total;
       odds = Math.max(1, Math.round(row.baseOdds * k));
       if (row.buffOdds) buff = Math.max(1, Math.round(row.buffOdds * k));
     }
@@ -573,6 +581,9 @@ function syncOverlayControlsFromState(ov) {
       .filter(r => ROW_META[r.id])
       .map(r => ({ id: r.id, ...ROW_META[r.id], enabled: !!r.enabled }));
   }
+  overlayState.locked = ov.locked !== false;
+  overlayState.hidden = ov.visible === false;
+  renderOverlayButtons();
   renderLayoutButtons();
   syncLayoutSettingsVisibility();
   renderOverlayRows();
@@ -608,7 +619,6 @@ function updateOverlayPreview() {
   const sf = cfg.textSize ? Number(textScale)/100 : 1;
   const labelPx = Math.round(12*sf), valPx = Math.round(16*sf);
   const ovVals = appState?.overlayValues || {};
-  const totalVal = (appState?.hero?.totalChests ?? 0).toLocaleString();
   const lastDelta = appState?.status?.isLive && appState?.status?.liveChests > 0
     ? appState.status.liveChests
     : (appState?.records?.lastMatch?.total ?? 0);
@@ -634,6 +644,64 @@ function updateOverlayPreview() {
         <span class="font-bold text-white tabular-nums shrink-0 leading-none" style="font-size:${valPx}px">${valFor(item.id)}</span>
       </div>`).join('');
   }
+}
+
+/* ---------- Overlay lock / hide ---------- */
+function renderOverlayButtons() {
+  const set = (id, on, onText, offText) => {
+    const b = $(id);
+    if (!b) return;
+    b.textContent = on ? onText : offText;
+    b.setAttribute('aria-pressed', String(on));
+    b.className = 'px-3 py-1.5 rounded-lg font-semibold text-xs cursor-pointer ' + (on ? 'bg-amber-400 hover:bg-amber-300 text-zinc-950' : 'bg-zinc-800 hover:bg-zinc-700 text-zinc-100');
+  };
+  set('ovLockBtn', overlayState.locked, 'Unlock overlay', 'Lock overlay');
+  set('ovHideBtn', overlayState.hidden, 'Show overlay', 'Hide overlay');
+}
+async function toggleOverlayLock() {
+  overlayState.locked = !overlayState.locked;
+  renderOverlayButtons();
+  showToast(overlayState.locked ? 'Overlay locked' : 'Overlay unlocked');
+  try {
+    await fetch('/api/overlay', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ locked: overlayState.locked })
+    });
+  } catch (e) {}
+}
+async function toggleOverlayHide() {
+  overlayState.hidden = !overlayState.hidden;
+  renderOverlayButtons();
+  showToast(overlayState.hidden ? 'Overlay hidden' : 'Overlay shown');
+  try {
+    await fetch('/api/overlay', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ visible: !overlayState.hidden })
+    });
+  } catch (e) {}
+}
+
+/* ---------- Replay folder ---------- */
+function initWatchBar() {
+  const input = $('watchDirInput');
+  input.addEventListener('change', async () => {
+    const path = input.value.trim();
+    try {
+      const res = await fetch('/api/settings', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ replayDir: path })
+      });
+      if (res.ok) {
+        applyState(await res.json());
+        showToast(path ? 'Folder saved' : 'Folder cleared');
+      }
+    } catch (e) {
+      showToast('Failed to save folder');
+    }
+  });
 }
 
 /* ---------- Manual chests ---------- */
@@ -708,6 +776,19 @@ function applyState(state, syncOverlayInputs = false) {
   const r = state.records || {};
   const st = state.status || {};
 
+  // Replay folder input (don't overwrite while user is typing)
+  const watchInp = $('watchDirInput');
+  if (watchInp && document.activeElement !== watchInp && st.replayDir) {
+    watchInp.value = st.replayDir;
+  }
+
+  // Always sync lock/hide button state with tray / backend
+  if (state.overlay) {
+    overlayState.locked = state.overlay.locked !== false;
+    overlayState.hidden = state.overlay.visible === false;
+    renderOverlayButtons();
+  }
+
   // Hero
   $('statGlobal').innerText = (h.totalChests ?? 0).toLocaleString();
   $('statMatches').innerText = `${(h.matchesCount ?? 0).toLocaleString()} ${h.matchesCount === 1 ? 'match' : 'matches'}`;
@@ -745,7 +826,7 @@ function applyState(state, syncOverlayInputs = false) {
         <td class="py-2.5 px-4 text-right ${d.isToday ? 'font-bold text-white' : 'font-semibold text-zinc-100'}">${d.total.toLocaleString()}</td>
         <td class="py-2.5 px-4 text-right text-zinc-400">${d.matches.toLocaleString()}</td>
       </tr>`).join('')
-    : `<tr><td colspan="5" class="py-6 px-4 text-center text-xs text-zinc-500">No parsed matches yet. Play a Battle Royale match with Replays enabled.</td></tr>`;
+    : `<tr><td colspan="5" class="py-6 px-4 text-center text-xs text-zinc-500">No parsed matches yet.</td></tr>`;
 
   // Matches
   const matches = state.matches || [];
@@ -754,7 +835,7 @@ function applyState(state, syncOverlayInputs = false) {
     ? matches.map(m => {
       const items = m.foundItems || [];
       const treasures = items.length
-        ? `<div class="flex flex-col gap-1">${items.map(it => `<span class="text-[10px] font-bold leading-tight ${getRarityTheme(it.rarityClass).textClass}">${esc(it.name)}${it.partyFound ? '*' : ''}</span>`).join('')}</div>`
+        ? `<div class="flex flex-col gap-1">${items.map(it => `<span class="text-[10px] font-bold  leading-tight ${getRarityTheme(it.rarityClass).textClass}">${esc(it.name)}${it.partyFound ? '*' : ''}</span>`).join('')}</div>`
         : `<span class="text-zinc-400">-</span>`;
       const dmg = m.damage != null ? Number(m.damage).toLocaleString() : '-';
       return `
@@ -770,7 +851,7 @@ function applyState(state, syncOverlayInputs = false) {
           <td class="py-3 px-4">${treasures}</td>
         </tr>`;
     }).join('')
-    : `<tr><td colspan="9" class="py-8 px-4 text-center text-xs text-zinc-500">Waiting for .replay files in ${esc(st.replayDir || 'Demos')}</td></tr>`;
+    : `<tr><td colspan="9" class="py-8 px-4 text-center text-xs text-zinc-500">No parsed matches yet.</td></tr>`;
 
   renderTreasureHours();
   renderLiveOdds();
@@ -794,15 +875,15 @@ function connectSse() {
   es.onerror = () => {};
 }
 
-document.addEventListener('keydown', e => {
-  if (e.key === 'Escape') closeManualModal();
-});
+document.addEventListener('keydown', e => { if (e.key === 'Escape') closeManualModal(); });
 $('manualModal').addEventListener('click', e => { if (e.target === e.currentTarget) closeManualModal(); });
 
 document.addEventListener('DOMContentLoaded', async () => {
   renderLayoutButtons();
   syncLayoutSettingsVisibility();
   renderOverlayRows();
+  initWatchBar();
+  renderOverlayButtons();
   setInterval(updateTreasureScheduleTimestamps, 1000);
 
   try {

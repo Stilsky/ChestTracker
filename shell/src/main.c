@@ -33,6 +33,7 @@ typedef struct {
     int port;
     GPid backend_pid;
     gboolean backend_ready;
+    volatile gboolean shutting_down;
 
     GtkWidget *dashboard_win;
     WebKitWebView *dashboard_view;
@@ -47,14 +48,12 @@ typedef struct {
     int overlay_x;
     int overlay_y;
     gboolean dragging;
-    double drag_start_root_x;
-    double drag_start_root_y;
-    int drag_origin_x;
-    int drag_origin_y;
+    double drag_grab_x;
+    double drag_grab_y;
 
     AppIndicator *indicator;
     GtkWidget *menu_show_overlay;
-    GtkWidget *menu_lock_overlay;
+    GtkWidget *menu_toggle_drag;
     gboolean updating_menu;
 } AppState;
 
@@ -62,13 +61,16 @@ static AppState g_app = {
     .port = 17432,
     .backend_pid = 0,
     .backend_ready = FALSE,
+    .shutting_down = FALSE,
     .overlay_visible = TRUE,
     .overlay_locked = TRUE,
     .overlay_x = 24,
     .overlay_y = 24,
 };
 
-/* ---------------- Backend HTTP helper (127.0.0.1 only) ---------------- */
+static void apply_overlay_input_passthrough(void);
+
+/* ---------------- Backend HTTP helpers (127.0.0.1 only) ---------------- */
 
 static gboolean backend_is_healthy(int port) {
     GSocketClient *client = g_socket_client_new();
@@ -101,6 +103,110 @@ static void backend_put_overlay_json(const char *json_body) {
     g_object_unref(conn);
 }
 
+typedef struct {
+    gboolean has_visible;
+    gboolean visible;
+    gboolean has_locked;
+    gboolean locked;
+} SyncUpdate;
+
+static gboolean apply_sync_update_on_main(gpointer user_data) {
+    SyncUpdate *u = (SyncUpdate *)user_data;
+    g_app.updating_menu = TRUE;
+
+    if (u->has_visible && u->visible != g_app.overlay_visible) {
+        g_app.overlay_visible = u->visible;
+        if (g_app.overlay_win) {
+            if (g_app.overlay_visible) {
+                gtk_widget_show_all(g_app.overlay_win);
+                apply_overlay_input_passthrough();
+            } else {
+                gtk_widget_hide(g_app.overlay_win);
+            }
+        }
+        if (g_app.menu_show_overlay) {
+            gtk_check_menu_item_set_active(GTK_CHECK_MENU_ITEM(g_app.menu_show_overlay), g_app.overlay_visible);
+        }
+    }
+
+    if (u->has_locked && u->locked != g_app.overlay_locked) {
+        g_app.overlay_locked = u->locked;
+        if (g_app.overlay_locked) {
+            g_app.dragging = FALSE;
+        }
+        apply_overlay_input_passthrough();
+        if (g_app.menu_toggle_drag) {
+            gtk_check_menu_item_set_active(GTK_CHECK_MENU_ITEM(g_app.menu_toggle_drag), !g_app.overlay_locked);
+        }
+    }
+
+    g_app.updating_menu = FALSE;
+    g_free(u);
+    return G_SOURCE_REMOVE;
+}
+
+/* Background SSE thread so dashboard Lock/Hide buttons immediately sync the native overlay & tray */
+static gpointer sse_sync_thread(gpointer data) {
+    (void)data;
+    while (!g_app.shutting_down) {
+        GSocketClient *client = g_socket_client_new();
+        g_socket_client_set_timeout(client, 30);
+        GSocketConnection *conn = g_socket_client_connect_to_host(client, "127.0.0.1", (guint16)g_app.port, NULL, NULL);
+        g_object_unref(client);
+        if (!conn) {
+            g_usleep(500000);
+            continue;
+        }
+
+        char *req = g_strdup_printf(
+            "GET /api/events HTTP/1.1\r\n"
+            "Host: 127.0.0.1:%d\r\n"
+            "Accept: text/event-stream\r\n"
+            "Connection: keep-alive\r\n\r\n",
+            g_app.port);
+        GOutputStream *out = g_io_stream_get_output_stream(G_IO_STREAM(conn));
+        gboolean ok = g_output_stream_write_all(out, req, strlen(req), NULL, NULL, NULL);
+        g_free(req);
+
+        if (ok) {
+            GInputStream *in = g_io_stream_get_input_stream(G_IO_STREAM(conn));
+            GDataInputStream *din = g_data_input_stream_new(in);
+            while (!g_app.shutting_down) {
+                gsize len = 0;
+                char *line = g_data_input_stream_read_line(din, &len, NULL, NULL);
+                if (!line) break;
+                if (g_str_has_prefix(line, "data: ")) {
+                    const char *ov = strstr(line, "\"overlay\":{");
+                    if (ov) {
+                        SyncUpdate *u = g_new0(SyncUpdate, 1);
+                        const char *vis = strstr(ov, "\"visible\":");
+                        if (vis) {
+                            u->has_visible = TRUE;
+                            u->visible = (strncmp(vis + 10, "true", 4) == 0);
+                        }
+                        const char *lck = strstr(ov, "\"locked\":");
+                        if (lck) {
+                            u->has_locked = TRUE;
+                            u->locked = (strncmp(lck + 9, "true", 4) == 0);
+                        }
+                        if (u->has_visible || u->has_locked) {
+                            g_idle_add(apply_sync_update_on_main, u);
+                        } else {
+                            g_free(u);
+                        }
+                    }
+                }
+                g_free(line);
+            }
+            g_object_unref(din);
+        }
+
+        g_object_unref(conn);
+        if (!g_app.shutting_down) g_usleep(500000);
+    }
+    return NULL;
+}
+
 /* ---------------- Overlay transparency & click-through ---------------- */
 
 static gboolean on_overlay_draw(GtkWidget *widget, cairo_t *cr, gpointer data) {
@@ -118,7 +224,6 @@ static void apply_overlay_input_passthrough(void) {
     if (!gdk_win) return;
 
     if (g_app.overlay_locked) {
-        /* Empty input region: clicks pass straight through on both Wayland and X11 */
         cairo_region_t *empty = cairo_region_create();
         gdk_window_input_shape_combine_region(gdk_win, empty, 0, 0);
         cairo_region_destroy(empty);
@@ -138,7 +243,6 @@ static void apply_overlay_input_passthrough(void) {
 #endif
         gtk_window_set_accept_focus(GTK_WINDOW(g_app.overlay_win), FALSE);
     } else {
-        /* Restore full input region so user can drag and reposition the overlay */
         gdk_window_input_shape_combine_region(gdk_win, NULL, 0, 0);
 
 #ifdef HAVE_X11_SHAPE
@@ -166,11 +270,10 @@ static gboolean on_overlay_button_press(GtkWidget *widget, GdkEventButton *ev, g
     if (g_app.overlay_locked || ev->button != 1) return FALSE;
 
     if (g_app.use_wayland_layer_shell) {
+        /* Wayland reports surface-local coordinates: store grab point inside the surface */
         g_app.dragging = TRUE;
-        g_app.drag_start_root_x = ev->x_root;
-        g_app.drag_start_root_y = ev->y_root;
-        g_app.drag_origin_x = g_app.overlay_x;
-        g_app.drag_origin_y = g_app.overlay_y;
+        g_app.drag_grab_x = ev->x;
+        g_app.drag_grab_y = ev->y;
         return TRUE;
     } else {
         gtk_window_begin_move_drag(GTK_WINDOW(g_app.overlay_win), (gint)ev->button,
@@ -182,10 +285,16 @@ static gboolean on_overlay_button_press(GtkWidget *widget, GdkEventButton *ev, g
 static gboolean on_overlay_motion(GtkWidget *widget, GdkEventMotion *ev, gpointer data) {
     if (!g_app.dragging || !g_app.use_wayland_layer_shell) return FALSE;
 #ifdef HAVE_GTK_LAYER_SHELL
-    int nx = g_app.drag_origin_x + (int)(ev->x_root - g_app.drag_start_root_x);
-    int ny = g_app.drag_origin_y + (int)(ev->y_root - g_app.drag_start_root_y);
+    /* Incremental surface-local delta prevents Wayland coordinate feedback oscillation */
+    int dx = (int)(ev->x - g_app.drag_grab_x);
+    int dy = (int)(ev->y - g_app.drag_grab_y);
+    if (dx == 0 && dy == 0) return TRUE;
+
+    int nx = g_app.overlay_x + dx;
+    int ny = g_app.overlay_y + dy;
     if (nx < 0) nx = 0;
     if (ny < 0) ny = 0;
+
     g_app.overlay_x = nx;
     g_app.overlay_y = ny;
     gtk_layer_set_margin(GTK_WINDOW(g_app.overlay_win), GTK_LAYER_SHELL_EDGE_LEFT, nx);
@@ -268,18 +377,14 @@ static void create_overlay_window(void) {
 
     gtk_container_add(GTK_CONTAINER(win), GTK_WIDGET(webview));
 
-    /* Attach drag handlers directly to WebKitWebView so it does not swallow clicks when dragging is enabled */
+    /* Connect drag events ONLY to webview so they never double-fire on Wayland */
     gtk_widget_add_events(GTK_WIDGET(webview), GDK_BUTTON_PRESS_MASK | GDK_BUTTON_RELEASE_MASK | GDK_POINTER_MOTION_MASK);
     g_signal_connect(GTK_WIDGET(webview), "button-press-event", G_CALLBACK(on_overlay_button_press), NULL);
     g_signal_connect(GTK_WIDGET(webview), "motion-notify-event", G_CALLBACK(on_overlay_motion), NULL);
     g_signal_connect(GTK_WIDGET(webview), "button-release-event", G_CALLBACK(on_overlay_button_release), NULL);
 
-    gtk_widget_add_events(win, GDK_BUTTON_PRESS_MASK | GDK_BUTTON_RELEASE_MASK | GDK_POINTER_MOTION_MASK);
     g_signal_connect(win, "draw", G_CALLBACK(on_overlay_draw), NULL);
     g_signal_connect(win, "realize", G_CALLBACK(on_overlay_realize), NULL);
-    g_signal_connect(win, "button-press-event", G_CALLBACK(on_overlay_button_press), NULL);
-    g_signal_connect(win, "motion-notify-event", G_CALLBACK(on_overlay_motion), NULL);
-    g_signal_connect(win, "button-release-event", G_CALLBACK(on_overlay_button_release), NULL);
     g_signal_connect(win, "configure-event", G_CALLBACK(on_overlay_configure), NULL);
     g_signal_connect(win, "delete-event", G_CALLBACK(gtk_widget_hide_on_delete), NULL);
 
@@ -356,11 +461,13 @@ static void on_tray_toggle_dragging(GtkCheckMenuItem *item, gpointer data) {
     if (g_app.updating_menu) return;
     gboolean draggable = gtk_check_menu_item_get_active(item);
     g_app.overlay_locked = !draggable;
+    if (g_app.overlay_locked) g_app.dragging = FALSE;
     apply_overlay_input_passthrough();
     backend_put_overlay_json(g_app.overlay_locked ? "{\"locked\":true}" : "{\"locked\":false}");
 }
 
 static void shutdown_backend(void) {
+    g_app.shutting_down = TRUE;
     if (g_app.backend_pid > 0) {
         kill(g_app.backend_pid, SIGTERM);
         for (int i = 0; i < 20; i++) {
@@ -408,10 +515,10 @@ static void create_tray_icon(const char *icon_dir) {
     g_signal_connect(g_app.menu_show_overlay, "toggled", G_CALLBACK(on_tray_toggle_overlay), NULL);
     gtk_menu_shell_append(GTK_MENU_SHELL(menu), g_app.menu_show_overlay);
 
-    g_app.menu_lock_overlay = gtk_check_menu_item_new_with_label("Toggle Dragging");
-    gtk_check_menu_item_set_active(GTK_CHECK_MENU_ITEM(g_app.menu_lock_overlay), !g_app.overlay_locked);
-    g_signal_connect(g_app.menu_lock_overlay, "toggled", G_CALLBACK(on_tray_toggle_dragging), NULL);
-    gtk_menu_shell_append(GTK_MENU_SHELL(menu), g_app.menu_lock_overlay);
+    g_app.menu_toggle_drag = gtk_check_menu_item_new_with_label("Toggle Dragging");
+    gtk_check_menu_item_set_active(GTK_CHECK_MENU_ITEM(g_app.menu_toggle_drag), !g_app.overlay_locked);
+    g_signal_connect(g_app.menu_toggle_drag, "toggled", G_CALLBACK(on_tray_toggle_dragging), NULL);
+    gtk_menu_shell_append(GTK_MENU_SHELL(menu), g_app.menu_toggle_drag);
 
     gtk_menu_shell_append(GTK_MENU_SHELL(menu), gtk_separator_menu_item_new());
 
@@ -442,6 +549,7 @@ static gboolean poll_backend_ready(gpointer data) {
         apply_overlay_input_passthrough();
     }
 
+    g_thread_new("sse-sync", sse_sync_thread, NULL);
     open_dashboard_url("/");
     return G_SOURCE_REMOVE;
 }
@@ -485,7 +593,6 @@ static void handle_signal(int sig) {
 }
 
 int main(int argc, char **argv) {
-    /* Parse --port if provided so shell matches backend port */
     const char *env_port = g_getenv("CHESTTRACKER_PORT");
     if (env_port && atoi(env_port) > 0) g_app.port = atoi(env_port);
     for (int i = 1; i < argc - 1; i++) {
