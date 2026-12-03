@@ -268,6 +268,12 @@ static void create_overlay_window(void) {
 
     gtk_container_add(GTK_CONTAINER(win), GTK_WIDGET(webview));
 
+    /* Attach drag handlers directly to WebKitWebView so it does not swallow clicks when dragging is enabled */
+    gtk_widget_add_events(GTK_WIDGET(webview), GDK_BUTTON_PRESS_MASK | GDK_BUTTON_RELEASE_MASK | GDK_POINTER_MOTION_MASK);
+    g_signal_connect(GTK_WIDGET(webview), "button-press-event", G_CALLBACK(on_overlay_button_press), NULL);
+    g_signal_connect(GTK_WIDGET(webview), "motion-notify-event", G_CALLBACK(on_overlay_motion), NULL);
+    g_signal_connect(GTK_WIDGET(webview), "button-release-event", G_CALLBACK(on_overlay_button_release), NULL);
+
     gtk_widget_add_events(win, GDK_BUTTON_PRESS_MASK | GDK_BUTTON_RELEASE_MASK | GDK_POINTER_MOTION_MASK);
     g_signal_connect(win, "draw", G_CALLBACK(on_overlay_draw), NULL);
     g_signal_connect(win, "realize", G_CALLBACK(on_overlay_realize), NULL);
@@ -284,9 +290,19 @@ static void create_overlay_window(void) {
 /* ---------------- Dashboard window ---------------- */
 
 static gboolean on_dashboard_delete(GtkWidget *widget, GdkEvent *ev, gpointer data) {
-    /* Hide to system tray instead of quitting */
+    /* Closing stays in system tray (only Quit from tray exits) */
     gtk_widget_hide(widget);
     return TRUE;
+}
+
+static gboolean on_dashboard_window_state(GtkWidget *widget, GdkEventWindowState *ev, gpointer data) {
+    /* Minimizing hides directly to system tray instead of staying minimized on taskbar */
+    if ((ev->changed_mask & GDK_WINDOW_STATE_ICONIFIED) &&
+        (ev->new_window_state & GDK_WINDOW_STATE_ICONIFIED)) {
+        gtk_window_deiconify(GTK_WINDOW(widget));
+        gtk_widget_hide(widget);
+    }
+    return FALSE;
 }
 
 static void open_dashboard_url(const char *path) {
@@ -301,6 +317,7 @@ static void open_dashboard_url(const char *path) {
         webkit_web_view_set_background_color(webview, &bg);
         gtk_container_add(GTK_CONTAINER(win), GTK_WIDGET(webview));
         g_signal_connect(win, "delete-event", G_CALLBACK(on_dashboard_delete), NULL);
+        g_signal_connect(win, "window-state-event", G_CALLBACK(on_dashboard_window_state), NULL);
 
         g_app.dashboard_win = win;
         g_app.dashboard_view = webview;
@@ -311,6 +328,7 @@ static void open_dashboard_url(const char *path) {
     g_free(url);
 
     gtk_widget_show_all(g_app.dashboard_win);
+    gtk_window_deiconify(GTK_WINDOW(g_app.dashboard_win));
     gtk_window_present(GTK_WINDOW(g_app.dashboard_win));
 }
 
@@ -318,10 +336,6 @@ static void open_dashboard_url(const char *path) {
 
 static void on_tray_open_dashboard(GtkMenuItem *item, gpointer data) {
     open_dashboard_url("/");
-}
-
-static void on_tray_open_settings(GtkMenuItem *item, gpointer data) {
-    open_dashboard_url("/?settings=1");
 }
 
 static void on_tray_toggle_overlay(GtkCheckMenuItem *item, gpointer data) {
@@ -338,9 +352,10 @@ static void on_tray_toggle_overlay(GtkCheckMenuItem *item, gpointer data) {
     backend_put_overlay_json(g_app.overlay_visible ? "{\"visible\":true}" : "{\"visible\":false}");
 }
 
-static void on_tray_toggle_lock(GtkCheckMenuItem *item, gpointer data) {
+static void on_tray_toggle_dragging(GtkCheckMenuItem *item, gpointer data) {
     if (g_app.updating_menu) return;
-    g_app.overlay_locked = gtk_check_menu_item_get_active(item);
+    gboolean draggable = gtk_check_menu_item_get_active(item);
+    g_app.overlay_locked = !draggable;
     apply_overlay_input_passthrough();
     backend_put_overlay_json(g_app.overlay_locked ? "{\"locked\":true}" : "{\"locked\":false}");
 }
@@ -393,14 +408,10 @@ static void create_tray_icon(const char *icon_dir) {
     g_signal_connect(g_app.menu_show_overlay, "toggled", G_CALLBACK(on_tray_toggle_overlay), NULL);
     gtk_menu_shell_append(GTK_MENU_SHELL(menu), g_app.menu_show_overlay);
 
-    g_app.menu_lock_overlay = gtk_check_menu_item_new_with_label("Lock Overlay (Click-Through)");
-    gtk_check_menu_item_set_active(GTK_CHECK_MENU_ITEM(g_app.menu_lock_overlay), g_app.overlay_locked);
-    g_signal_connect(g_app.menu_lock_overlay, "toggled", G_CALLBACK(on_tray_toggle_lock), NULL);
+    g_app.menu_lock_overlay = gtk_check_menu_item_new_with_label("Toggle Dragging");
+    gtk_check_menu_item_set_active(GTK_CHECK_MENU_ITEM(g_app.menu_lock_overlay), !g_app.overlay_locked);
+    g_signal_connect(g_app.menu_lock_overlay, "toggled", G_CALLBACK(on_tray_toggle_dragging), NULL);
     gtk_menu_shell_append(GTK_MENU_SHELL(menu), g_app.menu_lock_overlay);
-
-    GtkWidget *item_settings = gtk_menu_item_new_with_label("Settings");
-    g_signal_connect(item_settings, "activate", G_CALLBACK(on_tray_open_settings), NULL);
-    gtk_menu_shell_append(GTK_MENU_SHELL(menu), item_settings);
 
     gtk_menu_shell_append(GTK_MENU_SHELL(menu), gtk_separator_menu_item_new());
 

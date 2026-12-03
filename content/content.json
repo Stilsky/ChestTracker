@@ -1,7 +1,7 @@
 {
   "schema": 1,
-  "revision": 5,
-  "updated": "2026-11-28",
+  "revision": 100,
+  "updated": "2026-12-02",
   "about": "Treasure hunt data shown by Chest Counter (report, odds, collection). Edit it on main and raise 'revision': every counter picks it up at its next start. Schema in src/ChestCounter/TreasureCatalog.cs.",
   "sources": {
     "odds": "https://x.com/FortniteStatus/status/2119202610322227327",
@@ -385,21 +385,31 @@
       "start": "2026-11-28T19:00:00Z",
       "end": "2026-11-28T21:00:00Z",
       "boosts": {
-        "outfit": 7.5,
+        "outfit": 15,
         "pirate-shop": 1.5,
         "car": 10
       },
-      "confirmed": false
+      "confirmed": true
     },
     {
       "start": "2026-11-29T02:00:00Z",
       "end": "2026-11-29T04:00:00Z",
       "boosts": {
-        "outfit": 7.5,
+        "outfit": 15,
         "pirate-shop": 1.5,
         "car": 10
       },
-      "confirmed": false
+      "confirmed": true
+    },
+    {
+      "start": "2026-12-05T16:20:00Z",
+      "end": "2026-12-05T18:20:00Z",
+      "boosts": {
+        "outfit": 20,
+        "pirate-shop": 10,
+        "car": 10
+      },
+      "confirmed": true
     }
   ],
   "notices": []
