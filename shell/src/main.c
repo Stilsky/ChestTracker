@@ -84,13 +84,13 @@ static gboolean backend_is_healthy(int port) {
 
 static void backend_put_overlay_json(const char *json_body) {
     GSocketClient *client = g_socket_client_new();
-    g_socket_client_set_timeout(client, 1);
+    g_socket_client_set_timeout(client, 2);
     GSocketConnection *conn = g_socket_client_connect_to_host(client, "127.0.0.1", (guint16)g_app.port, NULL, NULL);
     g_object_unref(client);
     if (!conn) return;
 
     char *req = g_strdup_printf(
-        "PUT /api/overlay HTTP/1.1\r\n"
+        "PUT /api/overlay HTTP/1.0\r\n"
         "Host: 127.0.0.1:%d\r\n"
         "Content-Type: application/json\r\n"
         "Content-Length: %zu\r\n"
@@ -98,7 +98,12 @@ static void backend_put_overlay_json(const char *json_body) {
         g_app.port, strlen(json_body), json_body);
 
     GOutputStream *out = g_io_stream_get_output_stream(G_IO_STREAM(conn));
-    g_output_stream_write_all(out, req, strlen(req), NULL, NULL, NULL);
+    if (g_output_stream_write_all(out, req, strlen(req), NULL, NULL, NULL)) {
+        /* Wait for server response before closing socket so Kestrel completes the PUT and broadcasts SSE */
+        GInputStream *in = g_io_stream_get_input_stream(G_IO_STREAM(conn));
+        char buf[256];
+        g_input_stream_read(in, buf, sizeof(buf), NULL, NULL);
+    }
     g_free(req);
     g_object_unref(conn);
 }
@@ -114,9 +119,10 @@ static gboolean apply_sync_update_on_main(gpointer user_data) {
     SyncUpdate *u = (SyncUpdate *)user_data;
     g_app.updating_menu = TRUE;
 
-    if (u->has_visible && u->visible != g_app.overlay_visible) {
+    if (u->has_visible) {
+        gboolean changed = (u->visible != g_app.overlay_visible);
         g_app.overlay_visible = u->visible;
-        if (g_app.overlay_win) {
+        if (changed && g_app.overlay_win) {
             if (g_app.overlay_visible) {
                 gtk_widget_show_all(g_app.overlay_win);
                 apply_overlay_input_passthrough();
@@ -129,12 +135,15 @@ static gboolean apply_sync_update_on_main(gpointer user_data) {
         }
     }
 
-    if (u->has_locked && u->locked != g_app.overlay_locked) {
+    if (u->has_locked) {
+        gboolean changed = (u->locked != g_app.overlay_locked);
         g_app.overlay_locked = u->locked;
         if (g_app.overlay_locked) {
             g_app.dragging = FALSE;
         }
-        apply_overlay_input_passthrough();
+        if (changed) {
+            apply_overlay_input_passthrough();
+        }
         if (g_app.menu_toggle_drag) {
             gtk_check_menu_item_set_active(GTK_CHECK_MENU_ITEM(g_app.menu_toggle_drag), !g_app.overlay_locked);
         }
@@ -145,7 +154,7 @@ static gboolean apply_sync_update_on_main(gpointer user_data) {
     return G_SOURCE_REMOVE;
 }
 
-/* Background SSE thread so dashboard Lock/Hide buttons immediately sync the native overlay & tray */
+/* Background SSE thread (HTTP/1.0 avoids chunked transfer encoding so lines never split) */
 static gpointer sse_sync_thread(gpointer data) {
     (void)data;
     while (!g_app.shutting_down) {
@@ -159,10 +168,9 @@ static gpointer sse_sync_thread(gpointer data) {
         }
 
         char *req = g_strdup_printf(
-            "GET /api/events HTTP/1.1\r\n"
+            "GET /api/events HTTP/1.0\r\n"
             "Host: 127.0.0.1:%d\r\n"
-            "Accept: text/event-stream\r\n"
-            "Connection: keep-alive\r\n\r\n",
+            "Accept: text/event-stream\r\n\r\n",
             g_app.port);
         GOutputStream *out = g_io_stream_get_output_stream(G_IO_STREAM(conn));
         gboolean ok = g_output_stream_write_all(out, req, strlen(req), NULL, NULL, NULL);

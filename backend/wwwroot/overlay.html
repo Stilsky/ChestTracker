@@ -169,6 +169,13 @@ async function boot() {
   es.addEventListener('state', ev => {
     try { renderOverlay(JSON.parse(ev.data)); } catch (e) {}
   });
+
+  /* Windows WebView2 native window drag when unlocked */
+  document.addEventListener('mousedown', e => {
+    if (e.button === 0 && window.chrome?.webview?.postMessage) {
+      window.chrome.webview.postMessage('drag');
+    }
+  });
 }
 
 document.addEventListener('DOMContentLoaded', boot);

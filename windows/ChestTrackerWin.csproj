@@ -1,0 +1,48 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <AssemblyName>ChestTracker</AssemblyName>
+    <RootNamespace>ChestCounter</RootNamespace>
+    <Version>1.5.1</Version>
+    <InvariantGlobalization>false</InvariantGlobalization>
+    <PublishTrimmed>false</PublishTrimmed>
+    <AllowMissingPrunePackageData>true</AllowMissingPrunePackageData>
+    <ServerGarbageCollection>false</ServerGarbageCollection>
+    <ConcurrentGarbageCollection>false</ConcurrentGarbageCollection>
+    <TieredPGO>true</TieredPGO>
+    <ApplicationIcon>..\assets\ChestCounter.ico</ApplicationIcon>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <ProjectReference Include="..\lib\FortniteReplayReader\FortniteReplayReader.csproj" />
+    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4314.35" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Compile Include="..\backend\BackendHost.cs" Link="Backend\BackendHost.cs" />
+    <Compile Include="..\backend\FriendsRoomService.cs" Link="Backend\FriendsRoomService.cs" />
+    <Compile Include="..\backend\ReplayDirectoryResolver.cs" Link="Backend\ReplayDirectoryResolver.cs" />
+    <Compile Include="..\backend\SseHub.cs" Link="Backend\SseHub.cs" />
+    <Compile Include="..\backend\StatsMapper.cs" Link="Backend\StatsMapper.cs" />
+    <Compile Include="..\backend\TrackerService.cs" Link="Backend\TrackerService.cs" />
+    <Compile Include="..\backend\Core\**\*.cs" Link="Backend\Core\%(RecursiveDir)%(Filename)%(Extension)" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="..\content\content.json" LogicalName="content.json" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Content Include="..\backend\wwwroot\**\*" Link="wwwroot\%(RecursiveDir)%(Filename)%(Extension)">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+    </Content>
+    <Content Include="..\assets\treasures\**\*" Link="wwwroot\assets\treasures\%(RecursiveDir)%(Filename)%(Extension)">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+    </Content>
+  </ItemGroup>
+</Project>
