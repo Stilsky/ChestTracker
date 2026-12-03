@@ -1,0 +1,100 @@
+name: Build & Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag (e.g. v1.5.1)"
+        required: true
+        default: "v1.5.1"
+
+permissions:
+  contents: write
+
+jobs:
+  build-linux:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup .NET 10
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.x"
+
+      - name: Install Linux GTK3 / WebKitGTK / LayerShell build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            cmake gcc pkg-config curl file \
+            libgtk-3-dev libwebkit2gtk-4.1-dev \
+            libgtk-layer-shell-dev libayatana-appindicator3-dev \
+            libx11-dev libxext-dev
+
+      - name: Build x86_64 AppImage
+        env:
+          APPIMAGE_EXTRACT_AND_RUN: "1"
+        run: |
+          chmod +x packaging/build-appimage.sh packaging/AppRun
+          ./packaging/build-appimage.sh
+
+      - name: Upload Linux AppImage artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ChestTracker-Linux-AppImage
+          path: dist/ChestTracker-x86_64.AppImage
+
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup .NET 10
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.x"
+
+      - name: Build Windows ChestTracker.exe
+        shell: pwsh
+        run: |
+          .\packaging\build-windows.ps1
+          Get-ChildItem "dist\win-x64" -Include *.pdb,*.xml -Recurse | Remove-Item -Force
+          Compress-Archive -Path "dist\win-x64\*" -DestinationPath "dist\ChestTracker-win-x64.zip" -Force
+
+      - name: Upload Windows zip artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ChestTracker-Windows-x64
+          path: dist/ChestTracker-win-x64.zip
+
+  release:
+    needs: [build-linux, build-windows]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: Determine release tag
+        id: meta
+        run: |
+          if [[ "${{ github.event_name }}" == "workflow_dispatch" ]]; then
+            echo "tag=${{ github.event.inputs.tag }}" >> "$GITHUB_OUTPUT"
+          else
+            echo "tag=${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.meta.outputs.tag }}
+          name: ChestTracker ${{ steps.meta.outputs.tag }}
+          generate_release_notes: true
+          files: |
+            release-assets/ChestTracker-x86_64.AppImage
+            release-assets/ChestTracker-win-x64.zip

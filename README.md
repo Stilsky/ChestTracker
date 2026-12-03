@@ -4,7 +4,18 @@ Native Linux desktop app for tracking Fortnite chests, treasures, daily stats, a
 
 Built on the patched `Unreal.Core` and `FortniteReplayReader` libraries and chest-counting logic from [LED-N/Fortnite-ChestCounter](https://github.com/LED-N/Fortnite-ChestCounter).
 
-## Quick Start on Arch Linux
+## Prebuilt Downloads (No Compiling Required)
+
+Download the latest release from the [Releases page](https://github.com/Stilsky/ChestTrackerLinux/releases):
+
+- **Linux (`x86_64`):** Download `ChestTracker-x86_64.AppImage`, then run:
+  ```bash
+  chmod +x ChestTracker-x86_64.AppImage
+  ./ChestTracker-x86_64.AppImage
+  ```
+- **Windows (`x64`):** Download `ChestTracker-win-x64.zip`, extract it, and double-click `ChestTracker.exe`.
+
+## Building from Source (Arch Linux)
 
 ### 1. Install dependencies
 ```bash
